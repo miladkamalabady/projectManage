@@ -23,9 +23,8 @@ static class PerformanceDelivery
         if(card.Score.HasValue)
             text+="\nپوشش گزارش‌دهی: "+Number(card.Coverage)+"٪\nارسال به‌موقع: "+Number(card.OnTimePercent)+"٪\nمیانگین تأخیر: "+Number(card.AverageDelay)+" روز\nامتیاز: "+Number(card.Score)+" از ۱۰۰";
         else text+="\nامتیاز صادر نشده؛ در این بازه تعهد دارای موعد قابل ارزیابی ندارید.";
-        if(card.Provisional)text+="\n⏳ کارنامه موقت است؛ "+card.PendingReviews+" گزارش هنوز از نظر کیفیت بررسی نشده است. کیفیت بررسی‌نشده صفر محسوب نشده است.";
-        else if(card.Score.HasValue)text+="\nوضعیت: محاسبه شده بر اساس ارزیابی‌های ثبت‌شده";
-        if(card.QualityAverage.HasValue)text+="\nمیانگین کیفیت بررسی‌شده: "+Number(card.QualityAverage)+" از ۱۰۰";
+        if(card.Score.HasValue)text+="\nوضعیت: محاسبه شده بر اساس ارزیابی‌های ثبت‌شده و پیش‌فرض قابل قبول";
+        if(card.QualityAverage.HasValue)text+="\nمیانگین کیفیت: "+Number(card.QualityAverage)+" از ۱۰۰";
         if(card.RequiredDocuments>0)text+="\nمستندات الزامی ارائه‌شده: "+card.CompleteDocuments+" از "+card.RequiredDocuments;
         if(card.DelegatedReports>0)text+="\nگزارش‌های نمایندگی: "+card.DelegatedReports+" (جدا از امتیاز تکمیل)";
         return text+"\nمبنای محاسبه، ارجاع‌ها و وضعیت فعلی سامانه است. برای توضیحات ارزیابی با دفتر وزارتی تماس بگیرید.";

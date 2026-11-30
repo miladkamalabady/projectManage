@@ -28,10 +28,11 @@ static class PerformanceReport
     public sealed record ReviewRequest(int ResolutionId,string NationalId,int? ReportId,string Grade,string? Comment,DateTimeOffset? SubmittedAt=null);
     public static DateOnly Day(DateTimeOffset date) => DateOnly.FromDateTime(date.ToOffset(TimeSpan.FromHours(3.5)).DateTime);
     static string Normalize(string value) => value.Replace("ي","ی").Replace("ك","ک").Replace("‌"," ").Trim();
+    public static Quality DefaultQuality(DateTimeOffset submittedAt) => new("acceptable","ارزیابی پیش‌فرض هنگام ثبت گزارش","","پیش‌فرض سامانه",submittedAt);
     public static void RegisterInitialQuality(AppDb db, ResolutionReport report)
     {
         if(report.Id<=0)throw new InvalidOperationException("Save the report before registering its initial quality.");
-        var quality=new Quality("acceptable","ارزیابی پیش‌فرض هنگام ثبت گزارش","","پیش‌فرض سامانه",report.SubmittedAt);
+        var quality=DefaultQuality(report.SubmittedAt);
         db.Settings.Add(new AppSetting{Key=Prefix+"report:"+report.Id,Value=JsonSerializer.Serialize(quality)});
     }
     public static int QualityScore(string grade) => grade switch { "complete"=>100,"acceptable"=>70,"needs-work"=>30,_=>0 };
@@ -73,7 +74,7 @@ static class PerformanceReport
             {
                 var reports=submissions.Where(report=>key=="completion"?report.Type!="periodic":report.Type=="periodic"&&PeriodicReportPolicy.BaseKey(report.PeriodKey)==key).OrderBy(report=>report.SubmittedAt).ToList();
                 var first=reports.FirstOrDefault();var latest=reports.LastOrDefault();
-                result.Add(new(work,key,due,first,latest,Math.Max(0,(first is null?data.To:Day(first.SubmittedAt)).DayNumber-due.DayNumber),latest is null?null:data.Reviews.GetValueOrDefault(latest.Key)));
+                result.Add(new(work,key,due,first,latest,Math.Max(0,(first is null?data.To:Day(first.SubmittedAt)).DayNumber-due.DayNumber),latest is null?null:(data.Reviews.GetValueOrDefault(latest.Key)??DefaultQuality(latest.SubmittedAt))));
             }
         }
         return result;
@@ -127,6 +128,7 @@ static class PerformanceReport
         var reviewKeys=saved.Select(report=>report.Key).Distinct().ToList();
         foreach(var setting in await db.Settings.AsNoTracking().Where(setting=>reviewKeys.Contains(setting.Key)).ToListAsync(ct))
             try{var review=JsonSerializer.Deserialize<Quality>(setting.Value);if(review is not null&&(review.Grade is "complete" or "acceptable" or "needs-work")&&review.ReviewedAt!=default)data.Reviews[setting.Key]=review;}catch(JsonException){}
+        foreach(var report in saved) data.Reviews.TryAdd(report.Key,DefaultQuality(report.SubmittedAt));
         return data;
     }
 
