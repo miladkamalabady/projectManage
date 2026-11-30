@@ -1,0 +1,208 @@
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Vezarati.Api.Models;
+
+static class PerformanceReport
+{
+    const string Prefix = "performance-quality:";
+    public sealed record Person(string NationalId, string DisplayName, string Title, string Unit, string Province);
+    public sealed record Work(int Id, string Number, DateOnly MeetingDate, DateOnly? StartDate, DateOnly? DueDate, string Status, DateTimeOffset? UpdatedAt,
+        bool Periodic, string Frequency, bool RequiresFile, bool PublishToAll, int? GroupId);
+    public sealed record Submission(int? Id, int ResolutionId, string NationalId, string Type, string PeriodKey, DateTimeOffset SubmittedAt, string ApprovalStatus, bool HasFiles)
+    {
+        public string Key => Id.HasValue ? Prefix + "report:" + Id : Prefix + "legacy:" + ResolutionId + ":" + NationalId + ":" + SubmittedAt.UtcTicks;
+    }
+    public sealed record Quality(string Grade, string Comment, string ReviewerId, string ReviewerName, DateTimeOffset ReviewedAt);
+    public sealed record Obligation(Work Work, string PeriodKey, DateOnly DueDate, Submission? First, Submission? Latest, int DelayDays, Quality? Review);
+    public sealed record Snapshot(Dictionary<string, Person> People, List<Work> Works, Dictionary<int, HashSet<string>> Recipients,
+        List<Submission> Reports, Dictionary<string, Quality> Reviews, DateOnly From, DateOnly To, Dictionary<int, List<string>> Members, Dictionary<int,string> Groups)
+    {
+        public ILookup<string,Work> ByPerson {get;} = Works.SelectMany(work=>Recipients[work.Id].Select(id=>new {id,work})).ToLookup(row=>row.id,row=>row.work);
+        public ILookup<(int,string),Submission> ByPair {get;} = Reports.ToLookup(report=>(report.ResolutionId,report.NationalId));
+        public ILookup<string,Submission> ByReporter {get;} = Reports.ToLookup(report=>report.NationalId);
+    }
+    public sealed record Card(string NationalId,string DisplayName,string Title,string Unit,int TaskCount,int Obligations,int ValidReports,int OnTime,
+        double Coverage,double OnTimePercent,double AverageDelay,int PendingReviews,double? QualityAverage,int RequiredDocuments,int CompleteDocuments,
+        double? Score,bool Provisional,int WithoutDeadline,int DelegatedReports);
+    public sealed record ReviewRequest(int ResolutionId,string NationalId,int? ReportId,string Grade,string? Comment,DateTimeOffset? SubmittedAt=null);
+    public static DateOnly Day(DateTimeOffset date) => DateOnly.FromDateTime(date.ToOffset(TimeSpan.FromHours(3.5)).DateTime);
+    static string Normalize(string value) => value.Replace("ي","ی").Replace("ك","ک").Replace("‌"," ").Trim();
+    public static int QualityScore(string grade) => grade switch { "complete"=>100,"acceptable"=>70,"needs-work"=>30,_=>0 };
+
+    public static IEnumerable<(string Key,DateOnly Due)> Periods(Work work, DateOnly from,DateOnly to,DateOnly? completedAt)
+    {
+        if (!work.Periodic) yield break;
+        var start=work.StartDate??work.MeetingDate;
+        var end=work.DueDate.HasValue&&work.DueDate<to?work.DueDate.Value:to;
+        if (completedAt.HasValue&&completedAt<end) end=completedAt.Value;
+        if (start>end) yield break;
+        if (work.Frequency is "daily" or "weekly")
+        {
+            var step=work.Frequency=="daily"?1:7;
+            var index=Math.Max(work.Frequency=="daily"?0:1,(int)Math.Ceiling((from.DayNumber-start.DayNumber)/(double)step));
+            for(var number=start.DayNumber+index*step;number<=end.DayNumber;number+=step)
+            { var due=DateOnly.FromDayNumber(number);yield return (work.Frequency+":"+due.ToString("yyyy-MM-dd"),due); }
+        }
+        else if (work.Frequency=="monthly")
+        {
+            for(var month=Math.Max(1,(from.Year-start.Year)*12+from.Month-start.Month);;month++)
+            {
+                DateOnly due;try{due=start.AddMonths(month);}catch(ArgumentOutOfRangeException){yield break;}
+                if(due>end)yield break;if(due>=from)yield return ("monthly:"+due.ToString("yyyy-MM-dd"),due);
+            }
+        }
+    }
+
+    public static List<Obligation> Obligations(Snapshot data,string nationalId)
+    {
+        var result=new List<Obligation>();
+        foreach(var work in data.ByPerson[nationalId])
+        {
+            var submissions=data.ByPair[(work.Id,nationalId)].Where(report=>Day(report.SubmittedAt)<=data.To&&report.ApprovalStatus!="rejected").ToList();
+            var completedAt=work.Status=="completed" ? submissions.Where(report=>report.Type!="periodic").Select(report=>(DateOnly?)Day(report.SubmittedAt)).Max()??(work.UpdatedAt.HasValue?Day(work.UpdatedAt.Value):null):null;
+            var periods=Periods(work,data.From,data.To,completedAt).ToList();
+            if(work.DueDate>=data.From&&work.DueDate<=data.To)periods.Add(("completion",work.DueDate.Value));
+            foreach(var (key,due) in periods)
+            {
+                var reports=submissions.Where(report=>key=="completion"?report.Type!="periodic":report.Type=="periodic"&&report.PeriodKey==key).OrderBy(report=>report.SubmittedAt).ToList();
+                var first=reports.FirstOrDefault();var latest=reports.LastOrDefault();
+                result.Add(new(work,key,due,first,latest,Math.Max(0,(first is null?data.To:Day(first.SubmittedAt)).DayNumber-due.DayNumber),latest is null?null:data.Reviews.GetValueOrDefault(latest.Key)));
+            }
+        }
+        return result;
+    }
+    public static Card Evaluate(Snapshot data,Person person)
+    {
+        var works=data.ByPerson[person.NationalId].ToList();
+        var rows=Obligations(data,person.NationalId);var valid=rows.Where(row=>row.Latest is not null).ToList();
+        var reviewed=valid.Where(row=>row.Review is not null).ToList();var pending=valid.Count-reviewed.Count;
+        double coverage=rows.Count==0?0:valid.Count*100d/rows.Count;
+        var onTime=valid.Count(row=>Day(row.First!.SubmittedAt)<=row.DueDate);double timely=rows.Count==0?0:onTime*100d/rows.Count;
+        var documents=rows.Where(row=>row.Work.RequiresFile).ToList();var completeDocs=documents.Count(row=>row.Latest?.HasFiles==true);
+        double? quality=reviewed.Count==0?null:reviewed.Average(row=>QualityScore(row.Review!.Grade));
+        double? score=null;
+        if(rows.Count>0)
+        {
+            var weighted=coverage*35+timely*30;var weight=65;
+            if(documents.Count>0){weighted+=completeDocs*100d/documents.Count*10;weight+=10;}
+            if(pending==0&&quality.HasValue){weighted+=quality.Value*25;weight+=25;}
+            score=Math.Round(weighted/weight,1);
+        }
+        var delegated=data.ByReporter[person.NationalId].Count(report=>!data.Recipients[report.ResolutionId].Contains(person.NationalId)&&Day(report.SubmittedAt)>=data.From&&Day(report.SubmittedAt)<=data.To);
+        return new(person.NationalId,person.DisplayName,person.Title,person.Unit,works.Count,rows.Count,valid.Count,onTime,Math.Round(coverage,1),Math.Round(timely,1),rows.Count==0?0:Math.Round(rows.Average(row=>row.DelayDays),1),pending,
+            quality.HasValue?Math.Round(quality.Value,1):null,documents.Count,completeDocs,score,pending>0,works.Count(work=>!work.DueDate.HasValue),delegated);
+    }
+
+    public static async Task<Snapshot> Read(AppDb db,ClaimsPrincipal user,DateOnly from,DateOnly to,string? type,CancellationToken ct)
+    {
+        var query=AdminAccess.Filter(db.Resolutions.AsNoTracking(),user,db).Where(item=>!item.IsForInformation&&!item.IsCommitteeDraft&&item.Status!="cancelled"&&item.MeetingDate<=to);
+        query=type switch {"standard"=>query.Where(item=>!item.IsSpecialTracking),"minister"=>query.Where(item=>item.IsSpecialTracking&&item.SpecialTrackingType!="provincial"),"provincial"=>query.Where(item=>item.IsSpecialTracking&&item.SpecialTrackingType=="provincial"),_=>query};
+        var works=await query.Select(item=>new Work(item.Id,item.Number,item.MeetingDate,item.StartDate,item.DueDate,item.Status,item.UpdatedAt,item.RequiresPeriodicReport,item.ReportFrequency,item.RequiresReportAttachment,item.PublishToAll,item.GroupId)).ToListAsync(ct);
+        var people=await db.Users.AsNoTracking().Select(user=>new Person(user.NationalId,user.DisplayName,user.Title==null||user.Title==""?user.OrgPositionDesc??"":user.Title,user.OrganizationUnit??"",user.MinisterLiaisonProvince)).ToDictionaryAsync(person=>person.NationalId,ct);
+        var members=await db.GroupMembers.AsNoTracking().Select(member=>new {member.GroupId,member.NationalId}).ToListAsync(ct);
+        var groups=await db.Groups.AsNoTracking().ToDictionaryAsync(group=>group.Id,group=>group.Name,ct);
+        var assignments=await query.SelectMany(item=>item.Assignments.Select(person=>new {ResolutionId=item.Id,person.NationalId})).ToListAsync(ct);
+        var links=await query.SelectMany(item=>item.GroupAssignments.Select(group=>new {ResolutionId=item.Id,group.GroupId})).ToListAsync(ct);
+        var groupedMembers=members.ToLookup(member=>member.GroupId,member=>member.NationalId);var groupedLinks=links.ToLookup(link=>link.ResolutionId,link=>link.GroupId);var groupedPeople=assignments.ToLookup(person=>person.ResolutionId,person=>person.NationalId);
+        var recipients=works.ToDictionary(work=>work.Id,work=>{
+            var groupIds=groupedLinks[work.Id].ToHashSet();if(work.GroupId.HasValue)groupIds.Add(work.GroupId.Value);
+            var ids=groupedPeople[work.Id].Concat(groupIds.SelectMany(id=>groupedMembers[id])).ToHashSet();if(work.PublishToAll)ids.UnionWith(people.Keys);return ids;
+        });
+        var ids=query.Select(item=>item.Id);
+        var reports=await db.ResolutionReports.AsNoTracking().Where(report=>ids.Contains(report.ResolutionId)&&report.Text.Trim()!="").Select(report=>new {report.Id,report.ResolutionId,report.NationalId,report.ReportType,report.PeriodKey,report.SubmittedAt,report.ApprovalStatus}).ToListAsync(ct);
+        var legacy=await db.Progress.AsNoTracking().Where(progress=>ids.Contains(progress.ResolutionId)&&progress.ReportText.Trim()!="").Select(progress=>new {progress.ResolutionId,progress.NationalId,progress.UpdatedAt,progress.ApprovalStatus}).ToListAsync(ct);
+        var files=await db.Attachments.AsNoTracking().Where(file=>ids.Contains(file.ResolutionId)).Select(file=>new {file.ResolutionId,file.ResolutionReportId,file.UploadedBy}).ToListAsync(ct);
+        var reportFiles=files.Where(file=>file.ResolutionReportId.HasValue).Select(file=>file.ResolutionReportId!.Value).ToHashSet();var legacyFiles=files.Where(file=>!file.ResolutionReportId.HasValue).Select(file=>(file.ResolutionId,file.UploadedBy)).ToHashSet();
+        var saved=reports.Select(report=>new Submission(report.Id,report.ResolutionId,report.NationalId,report.ReportType,report.PeriodKey,report.SubmittedAt,report.ApprovalStatus,reportFiles.Contains(report.Id))).ToList();
+        var modern=reports.Where(report=>report.ReportType=="completion").Select(report=>(report.ResolutionId,report.NationalId)).ToHashSet();
+        saved.AddRange(legacy.Where(progress=>!modern.Contains((progress.ResolutionId,progress.NationalId))).Select(progress=>new Submission(null,progress.ResolutionId,progress.NationalId,"completion","legacy",progress.UpdatedAt,progress.ApprovalStatus,legacyFiles.Contains((progress.ResolutionId,progress.NationalId)))));
+        var data=new Snapshot(people,works,recipients,saved,[],from,to,members.GroupBy(member=>member.GroupId).ToDictionary(group=>group.Key,group=>group.Select(member=>member.NationalId).ToList()),groups);
+        var reviewKeys=saved.Select(report=>report.Key).Distinct().ToList();
+        foreach(var setting in await db.Settings.AsNoTracking().Where(setting=>reviewKeys.Contains(setting.Key)).ToListAsync(ct))
+            try{var review=JsonSerializer.Deserialize<Quality>(setting.Value);if(review is not null&&(review.Grade is "complete" or "acceptable" or "needs-work")&&review.ReviewedAt!=default)data.Reviews[setting.Key]=review;}catch(JsonException){}
+        return data;
+    }
+
+    public static void Map(WebApplication app)
+    {
+        app.MapGet("/api/reports/performance",Get);
+        app.MapPut("/api/reports/performance/review",Review);
+        app.MapGet("/api/reports/performance/evidence",Evidence);
+        app.MapGet("/api/reports/performance/options",async(HttpContext context,AppDb db)=>!AdminAccess.IsAdmin(context.User)?Results.Forbid():Results.Ok(await db.Groups.AsNoTracking().OrderBy(group=>group.Name).Select(group=>new{group.Id,group.Name}).ToListAsync(context.RequestAborted)));
+    }
+    public static async Task<IResult> Get(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? person,int page=1)
+    {
+        if(!AdminAccess.IsAdmin(context.User))return Results.Forbid();
+        if(type is not(null or "" or "all" or "standard" or "minister" or "provincial")||status is not(null or "" or "all" or "pending-review" or "overdue" or "no-data"))return Results.BadRequest();
+        var end=ProvincialTrips.CurrentDate;var start=end.AddMonths(-3);
+        if(!string.IsNullOrWhiteSpace(to)){if(!DateOnly.TryParseExact(to,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var parsed))return Results.BadRequest();end=parsed<end?parsed:end;}
+        start=end.Year>1||end.Month>3?end.AddMonths(-3):DateOnly.MinValue;
+        if(!string.IsNullOrWhiteSpace(from)){if(!DateOnly.TryParseExact(from,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var parsed))return Results.BadRequest();start=parsed;}
+        if(start>end)return Results.BadRequest(new{error="بازه زمانی معتبر نیست."});
+        var ct=context.RequestAborted;var data=await Read(db,context.User,start,end,type,ct);
+        var term=Normalize(q??"");
+        var candidates=data.People.Values.Where(user=>
+            (AdminAccess.Scope(context.User)==null||data.Recipients.Values.Any(ids=>ids.Contains(user.NationalId))||data.Reports.Any(report=>report.NationalId==user.NationalId))&&
+            (term.Length==0||Normalize(user.DisplayName+" "+user.NationalId+" "+user.Title+" "+user.Unit).Contains(term))&&
+            (string.IsNullOrWhiteSpace(province)||Normalize(user.Title+" "+user.Unit+" "+user.Province).Contains(Normalize(province)))&&
+            (!unit.HasValue||data.Members.GetValueOrDefault(unit.Value,[]).Contains(user.NationalId)||Normalize(user.Unit)==Normalize(data.Groups.GetValueOrDefault(unit.Value,"\u0001")))).ToList();
+        var cards=candidates.Select(user=>{ct.ThrowIfCancellationRequested();return Evaluate(data,user);}).Where(card=>status!="pending-review"||card.PendingReviews>0).Where(card=>status!="overdue"||card.AverageDelay>0).Where(card=>status!="no-data"||card.Obligations==0).OrderByDescending(card=>card.PendingReviews).ThenByDescending(card=>card.AverageDelay).ThenBy(card=>card.DisplayName).ToList();
+        var summary=new{users=cards.Count,provisionalUsers=cards.Count(card=>card.Provisional),assessed=cards.Count(card=>card.Score.HasValue),averageScore=cards.Any(card=>card.Score.HasValue)?Math.Round(cards.Where(card=>card.Score.HasValue).Average(card=>card.Score!.Value),1):(double?)null,pendingReviews=cards.Sum(card=>card.PendingReviews),overdueUsers=cards.Count(card=>card.AverageDelay>0)};
+        page=Math.Max(1,page);
+        if(!string.IsNullOrWhiteSpace(person))
+        {
+            var user=candidates.FirstOrDefault(user=>user.NationalId==person);if(user is null)return Results.NotFound();
+            var rows=Obligations(data,person).OrderByDescending(row=>row.Latest is not null&&row.Review is null).ThenByDescending(row=>row.DelayDays).ThenBy(row=>row.DueDate).ToList();
+            var selected=rows.Skip((page-1)*50).Take(50).ToList();var workIds=selected.Select(row=>row.Work.Id).ToList();
+            var titles=await db.Resolutions.AsNoTracking().Where(work=>workIds.Contains(work.Id)).ToDictionaryAsync(work=>work.Id,work=>work.Text,ct);
+            var delegated=data.ByReporter[person].Where(report=>!data.Recipients[report.ResolutionId].Contains(person)&&Day(report.SubmittedAt)>=start&&Day(report.SubmittedAt)<=end).OrderByDescending(report=>report.SubmittedAt).Take(50).Select(report=>new{resolutionId=report.ResolutionId,number=data.Works.First(work=>work.Id==report.ResolutionId).Number,reportId=report.Id,submittedAt=report.SubmittedAt,quality=data.Reviews.GetValueOrDefault(report.Key),canReview=context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person});
+            return Results.Ok(new{from=start,to=end,card=Evaluate(data,user),total=rows.Count,page,delegated,items=selected.Select(row=>new{resolutionId=row.Work.Id,row.Work.Number,text=titles.GetValueOrDefault(row.Work.Id,""),row.PeriodKey,row.DueDate,row.DelayDays,hasReport=row.Latest is not null,onTime=row.First is not null&&Day(row.First.SubmittedAt)<=row.DueDate,reportId=row.Latest?.Id,submittedAt=row.Latest?.SubmittedAt,requiredAttachment=row.Work.RequiresFile,hasFiles=row.Latest?.HasFiles,quality=row.Review,canReview=row.Latest is not null&&context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person})});
+        }
+        return Results.Ok(new{from=start,to=end,summary,total=cards.Count,page,items=cards.Skip((page-1)*50).Take(50)});
+    }
+    public static async Task<IResult> Evidence(HttpContext context,AppDb db,int resolutionId,string nationalId,int? reportId)
+    {
+        if(!AdminAccess.IsAdmin(context.User))return Results.Forbid();var ct=context.RequestAborted;
+        if(!await AdminAccess.Filter(db.Resolutions,context.User,db).AnyAsync(work=>work.Id==resolutionId&&!work.IsForInformation&&!work.IsCommitteeDraft&&work.Status!="cancelled",ct))return Results.NotFound();
+        string text,approval;DateTimeOffset submittedAt;
+        if(reportId.HasValue)
+        {
+            var report=await db.ResolutionReports.AsNoTracking().Where(report=>report.Id==reportId&&report.ResolutionId==resolutionId&&report.NationalId==nationalId).Select(report=>new{report.Text,report.SubmittedAt,report.ApprovalStatus}).SingleOrDefaultAsync(ct);
+            if(report is null)return Results.NotFound();text=report.Text;submittedAt=report.SubmittedAt;approval=report.ApprovalStatus;
+        }
+        else
+        {
+            var report=await db.Progress.AsNoTracking().Where(report=>report.ResolutionId==resolutionId&&report.NationalId==nationalId&&report.ReportText!="").Select(report=>new{report.ReportText,report.UpdatedAt,report.ApprovalStatus}).SingleOrDefaultAsync(ct);
+            if(report is null)return Results.NotFound();text=report.ReportText;submittedAt=report.UpdatedAt;approval=report.ApprovalStatus;
+        }
+        var files=await db.Attachments.AsNoTracking().Where(file=>file.ResolutionId==resolutionId&&(reportId.HasValue?file.ResolutionReportId==reportId:file.ResolutionReportId==null&&file.UploadedBy==nationalId)).Select(file=>new{file.Id,file.OriginalName}).ToListAsync(ct);
+        return Results.Ok(new{text,submittedAt,approvalStatus=approval,attachments=files});
+    }
+
+    public static async Task<IResult> Review(HttpContext context,AppDb db,ReviewRequest request)
+    {
+        if(!AdminAccess.IsAdmin(context.User))return Results.Forbid();
+        if(request.Grade is not("complete" or "acceptable" or "needs-work")||request.Comment?.Length>2000||request.Grade=="needs-work"&&string.IsNullOrWhiteSpace(request.Comment))return Results.BadRequest(new{error="برای ارزیابی نیازمند اصلاح، توضیح وارد کنید."});
+        var ct=context.RequestAborted;
+        if(!await AdminAccess.Filter(db.Resolutions,context.User,db).AnyAsync(work=>work.Id==request.ResolutionId&&!work.IsForInformation&&!work.IsCommitteeDraft&&work.Status!="cancelled",ct))return Results.NotFound();
+        if(request.NationalId==context.User.FindFirstValue(ClaimTypes.NameIdentifier))return Results.BadRequest(new{error="ارزیابی کیفیت گزارش خودتان توسط ارزیاب دیگری انجام شود."});
+        string key;
+        if(request.ReportId.HasValue)
+        {
+            if(!await db.ResolutionReports.AnyAsync(report=>report.Id==request.ReportId&&report.ResolutionId==request.ResolutionId&&report.NationalId==request.NationalId,ct))return Results.NotFound();
+            key=Prefix+"report:"+request.ReportId;
+        }
+        else
+        {
+            var submittedAt=await db.Progress.Where(progress=>progress.ResolutionId==request.ResolutionId&&progress.NationalId==request.NationalId&&progress.ReportText!="").Select(progress=>(DateTimeOffset?)progress.UpdatedAt).SingleOrDefaultAsync(ct);
+            if(!submittedAt.HasValue)return Results.NotFound();
+            if(!request.SubmittedAt.HasValue||submittedAt.Value!=request.SubmittedAt.Value)return Results.Conflict(new{error="گزارش تغییر کرده است؛ دوباره آن را دریافت کنید."});
+            key=Prefix+"legacy:"+request.ResolutionId+":"+request.NationalId+":"+submittedAt.Value.UtcTicks;
+        }
+        var quality=new Quality(request.Grade,request.Comment?.Trim()??"",context.User.FindFirstValue(ClaimTypes.NameIdentifier)??"",context.User.Identity?.Name??"ادمین",DateTimeOffset.UtcNow);
+        var setting=await db.Settings.FirstOrDefaultAsync(setting=>setting.Key==key,ct);if(setting is null)db.Settings.Add(new AppSetting{Key=key,Value=JsonSerializer.Serialize(quality)});else setting.Value=JsonSerializer.Serialize(quality);
+        db.Events.Add(new ResolutionEvent{ResolutionId=request.ResolutionId,NationalId=quality.ReviewerId,UserName=quality.ReviewerName,Text="ارزیابی کیفیت ارسال کاربر در کارنامه ثبت شد.",CreatedAt=quality.ReviewedAt});
+        await db.SaveChangesAsync(ct);return Results.Ok(quality);
+    }
+}

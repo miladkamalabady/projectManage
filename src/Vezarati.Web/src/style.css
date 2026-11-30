@@ -1129,3 +1129,40 @@
 .minister-merged-reports article+article { margin-top:12px; }
 .minister-merged-reports p { white-space:pre-wrap; }
 .minister-more-filters summary { cursor:pointer; color:#356754; padding:8px; }
+
+.performance-page { padding:22px; }
+.performance-page table { width:100%; border-collapse:collapse; }
+.performance-page th,.performance-page td { text-align:right; padding:12px; border-bottom:1px solid #dfe7e3; vertical-align:top; }
+.performance-page td>small { display:block; color:#71817b; margin-top:5px; }
+.performance-user-table { min-width:1050px; }
+.performance-score { font-size:20px; color:#26694f; }
+.performance-person-detail { padding:18px; background:#f4f8f6; border-radius:12px; }
+.performance-indicators { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-block:16px; }
+.performance-indicators>div { display:flex; flex-direction:column; gap:7px; padding:14px; background:#fff; border:1px solid #dce8e1; border-radius:10px; }
+.performance-indicators b { font-size:21px; color:#26765d; }
+.performance-indicators progress { width:100%; accent-color:#369b75; height:7px; }
+.performance-detail-table td:first-child { min-width:240px; max-width:500px; }
+.performance-detail-table p { line-height:1.8; }
+.performance-rules { background:#f7f9fb; border-radius:10px; padding:12px; margin-top:16px; }
+.performance-rules p { font-size:12px; line-height:1.9; }
+.performance-delegated { display:flex; align-items:center; gap:12px; padding:8px; }
+.performance-evidence-backdrop { z-index:10000; }
+.performance-evidence-text { white-space:pre-wrap; line-height:1.9; padding:14px; background:#f5f8f6; border-radius:8px; }
+.performance-grade { display:flex; flex-wrap:wrap; gap:14px; border:1px solid #dfe7e3; border-radius:8px; margin-block:16px; }
+.performance-grade label { display:flex; gap:5px; align-items:center; }
+.performance-grade input { width:auto; }
+.performance-evidence textarea { width:100%; display:block; margin-block:8px; }
+.performance-print { display:none; }
+.reports-tab-performance>.panel:not(.performance-page),.reports-tab-performance>.report-grid { display:none; }
+@media(max-width:700px) { .performance-indicators { grid-template-columns:repeat(2,minmax(0,1fr)); } .performance-page { padding:12px; } }
+@media print {
+ body:has(>.performance-print)>* { display:none!important; }
+ body>.performance-print { display:block!important; background:white; color:#233e35; }
+ .performance-print,.performance-print * { visibility:visible!important; }
+ .performance-print table { width:100%; border-collapse:collapse; }
+ .performance-print th,.performance-print td { border:1px solid #b9cec4; padding:8px; text-align:right; font-size:11px; }
+ .performance-print button { display:none; }
+ .performance-print h1 { border-bottom:3px solid #2b7155; padding-bottom:12px; }
+ .performance-print tr { break-inside:avoid; }
+ .performance-print footer { margin-top:16px; border-top:1px solid #b9cec4; padding-top:8px; }
+}
