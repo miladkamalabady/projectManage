@@ -178,7 +178,7 @@ static class PerformanceReport
         if(start>end)return Results.BadRequest(new{error="بازه زمانی معتبر نیست."});
         var ct=context.RequestAborted;var data=await Read(db,context.User,start,end,type,ct,self?person:null);
         var term=Normalize(q??"");
-        var candidates=data.People.Values.Where(user=>
+        var candidates=data.People.Values.Where(user=>data.ByPerson[user.NationalId].Any()).Where(user=>
             (self||AdminAccess.Scope(context.User)==null||data.Recipients.Values.Any(ids=>ids.Contains(user.NationalId))||data.Reports.Any(report=>report.NationalId==user.NationalId))&&
             (term.Length==0||Normalize(user.DisplayName+" "+user.NationalId+" "+user.Title+" "+user.Unit).Contains(term))&&
             (string.IsNullOrWhiteSpace(province)||Normalize(user.Title+" "+user.Unit+" "+user.Province).Contains(Normalize(province)))&&
@@ -189,7 +189,7 @@ static class PerformanceReport
         page=Math.Max(1,page);
         if(!string.IsNullOrWhiteSpace(person))
         {
-            var user=candidates.FirstOrDefault(user=>user.NationalId==person);if(user is null)return Results.NotFound();
+            var user=candidates.FirstOrDefault(user=>user.NationalId==person);if(user is null)return Results.NotFound(new{error="در محدودهٔ انتخاب‌شده مصوبه‌ای برای این فرد ثبت نشده است."});
             var rows=Obligations(data,person).OrderByDescending(row=>row.Latest is not null&&row.Review is null).ThenByDescending(row=>row.DelayDays).ThenBy(row=>row.DueDate).ToList();
             var selected=rows.Skip((page-1)*50).Take(50).ToList();var workIds=selected.Select(row=>row.Work.Id).ToList();
             var titles=await db.Resolutions.AsNoTracking().Where(work=>workIds.Contains(work.Id)).ToDictionaryAsync(work=>work.Id,work=>work.Text,ct);

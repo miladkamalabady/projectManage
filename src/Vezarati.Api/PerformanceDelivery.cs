@@ -40,7 +40,7 @@ static class PerformanceDelivery
         if(!string.IsNullOrWhiteSpace(request.From)){if(!DateOnly.TryParseExact(request.From,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var parsed))return Results.BadRequest();start=parsed;}
         if(start>end)return Results.BadRequest(new{error="بازه زمانی معتبر نیست."});
         var data=await PerformanceReport.Read(db,context.User,start,end,request.Type,ct);
-        if(!data.People.TryGetValue(request.NationalId,out var person))return Results.NotFound();
+        if(!data.People.TryGetValue(request.NationalId,out var person)||!data.ByPerson[request.NationalId].Any())return Results.NotFound(new{error="این کاربر در محدودهٔ انتخاب‌شده مصوبه‌ای ندارد."});
         if(AdminAccess.Scope(context.User)!=null&&!data.ByPerson[request.NationalId].Any()&&!data.ByReporter[request.NationalId].Any())return Results.NotFound();
         var senderId=context.User.FindFirstValue(ClaimTypes.NameIdentifier)??"";var scope=ScopeLabel(context.User,request.Type);
         var key=Prefix+request.NationalId+":"+requestId.ToString("N");
