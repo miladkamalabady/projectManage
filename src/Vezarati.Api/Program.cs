@@ -1359,6 +1359,7 @@ app.MapPost("/api/resolutions/{id:int}/completion-report", async (int id, HttpRe
     await db.SaveChangesAsync();
     reportId = report.Id;
 
+    PerformanceReport.RegisterInitialQuality(db, report);
     await ReportAttachments.Save(db, environment.ContentRootPath, report, files, writtenPaths, context.RequestAborted);
     await db.SaveChangesAsync();
         await transaction.CommitAsync();
@@ -1424,6 +1425,7 @@ app.MapPost("/api/resolutions/{id:int}/reports", async (int id, HttpRequest http
     db.Events.Add(new ResolutionEvent { ResolutionId = id, NationalId = nationalId, UserName = personName, Text = "گزارش دوره‌ای (" + period.Key + ") برای مصوبه " + resolution.Number + " ثبت شد.", CreatedAt = submittedAt });
     db.Notifications.Add(new UserNotification { NationalId = primaryAdminNationalId, ResolutionId = id, Type = "periodic-report", DateKey = id + ":" + submittedAt.ToUnixTimeMilliseconds(), Text = "گزارش دوره‌ای جدید از " + personName + " برای مصوبه " + resolution.Number + " ثبت شد.", CreatedAt = submittedAt });
     await db.SaveChangesAsync();
+    PerformanceReport.RegisterInitialQuality(db, report);
     await ReportAttachments.Save(db, environment.ContentRootPath, report, files, writtenPaths, context.RequestAborted);
     await db.SaveChangesAsync();
     await transaction.CommitAsync();

@@ -28,6 +28,12 @@ static class PerformanceReport
     public sealed record ReviewRequest(int ResolutionId,string NationalId,int? ReportId,string Grade,string? Comment,DateTimeOffset? SubmittedAt=null);
     public static DateOnly Day(DateTimeOffset date) => DateOnly.FromDateTime(date.ToOffset(TimeSpan.FromHours(3.5)).DateTime);
     static string Normalize(string value) => value.Replace("ي","ی").Replace("ك","ک").Replace("‌"," ").Trim();
+    public static void RegisterInitialQuality(AppDb db, ResolutionReport report)
+    {
+        if(report.Id<=0)throw new InvalidOperationException("Save the report before registering its initial quality.");
+        var quality=new Quality("acceptable","ارزیابی پیش‌فرض هنگام ثبت گزارش","","پیش‌فرض سامانه",report.SubmittedAt);
+        db.Settings.Add(new AppSetting{Key=Prefix+"report:"+report.Id,Value=JsonSerializer.Serialize(quality)});
+    }
     public static int QualityScore(string grade) => grade switch { "complete"=>100,"acceptable"=>70,"needs-work"=>30,_=>0 };
 
     public static IEnumerable<(string Key,DateOnly Due)> Periods(Work work, DateOnly from,DateOnly to,DateOnly? completedAt)

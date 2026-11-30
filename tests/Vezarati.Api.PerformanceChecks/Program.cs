@@ -64,4 +64,13 @@ var latestPeriodic=firstPeriodic with{Id=901,PeriodKey=repeatedKey,SubmittedAt=A
 var repeatSnapshot=new PerformanceReport.Snapshot(new(){["a"]=snapshot.People["a"]},[repeatedWork],new(){[900]=["a"]},[firstPeriodic,latestPeriodic],new(),start,end,new(),new());
 var repeatedObligation=PerformanceReport.Obligations(repeatSnapshot,"a").Single(row=>row.PeriodKey=="weekly:2026-01-08");
 Check(repeatedObligation.First?.Id==900&&repeatedObligation.Latest?.Id==901,"Repeated report must retain first timeliness and use latest quality without extra credit");
+var newDefaultReport=new ResolutionReport{ResolutionId=1,NationalId="a",ReportType="completion",PeriodKey="default-quality-test",Text="گزارش جدید",SubmittedAt=At(12),ApprovalStatus="approved"};
+db.ResolutionReports.Add(newDefaultReport);await db.SaveChangesAsync();
+PerformanceReport.RegisterInitialQuality(db,newDefaultReport);await db.SaveChangesAsync();
+var defaultSnapshot=await PerformanceReport.Read(db,Context().User,start,end,null,CancellationToken.None);
+var defaultSubmission=defaultSnapshot.Reports.Single(report=>report.Id==newDefaultReport.Id);
+Check(defaultSnapshot.Reviews[defaultSubmission.Key].Grade=="acceptable"&&PerformanceReport.QualityScore(defaultSnapshot.Reviews[defaultSubmission.Key].Grade)==70,"New reports must have persisted acceptable quality");
+await PerformanceReport.Review(Context(),db,new(1,"a",newDefaultReport.Id,"complete","تغییر توسط ادمین"));
+defaultSnapshot=await PerformanceReport.Read(db,Context().User,start,end,null,CancellationToken.None);
+Check(defaultSnapshot.Reviews[defaultSubmission.Key].Grade=="complete","Admin must be able to override default quality");
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale enablement/mobile checks, recipient/scope/privacy, exactly one queue message, retry idempotency, delivery audit/status and provisional messaging.");
