@@ -1166,3 +1166,8 @@
  .performance-print tr { break-inside:avoid; }
  .performance-print footer { margin-top:16px; border-top:1px solid #b9cec4; padding-top:8px; }
 }
+.performance-send-control { display:inline-flex; flex-direction:column; gap:6px; width:160px; }
+.performance-send-control small { line-height:1.8; white-space:normal; color:#526b60; }
+.performance-send-control [role=alert] { color:#a8493b; }
+.performance-delivery-history { padding:12px; margin-block:12px; border:1px solid #dce8e1; border-radius:8px; background:white; }
+.performance-delivery-history>div { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:10px; border-bottom:1px solid #e6eeea; }

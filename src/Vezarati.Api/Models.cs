@@ -413,6 +413,7 @@ public sealed class AppDb(DbContextOptions<AppDb> options, ILogger<AppDb> logger
         var pendingNotifications = ChangeTracker.Entries<UserNotification>()
             .Where(entry => entry.State == EntityState.Added
                 && entry.Entity.Type != "bale-warning"
+                && entry.Entity.Type != "performance-card"
                 && entry.Entity.Type != "overdue"
                 && entry.Entity.Type != "deadline")
             .Select(entry => entry.Entity)
