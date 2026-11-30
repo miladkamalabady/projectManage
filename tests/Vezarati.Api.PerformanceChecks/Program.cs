@@ -79,4 +79,12 @@ Check(defaultSnapshot.Reviews[defaultSubmission.Key].Grade=="acceptable"&&Perfor
 await PerformanceReport.Review(Context(),db,new(1,"a",newDefaultReport.Id,"complete","تغییر توسط ادمین"));
 defaultSnapshot=await PerformanceReport.Read(db,Context().User,start,end,null,CancellationToken.None);
 Check(defaultSnapshot.Reviews[defaultSubmission.Key].Grade=="complete","Admin must be able to override default quality");
+var recurring=Work(910,22);recurring.RequiresPeriodicReport=true;recurring.ReportFrequency="weekly";recurring.Status="completed";
+db.Resolutions.Add(recurring);db.ResolutionReports.Add(new ResolutionReport{Id=910,ResolutionId=910,NationalId="a",ReportType="periodic",PeriodKey="weekly:2026-01-08",SubmittedAt=At(8),Text="گزارش دوره اول",ApprovalStatus="approved"});await db.SaveChangesAsync();
+var recurringSnapshot=await PerformanceReport.Read(db,Context().User,start,end,null,CancellationToken.None);
+var recurringRows=PerformanceReport.Obligations(recurringSnapshot,"a").Where(row=>row.Work.Id==910).ToList();
+Check(recurringRows.Count==3&&recurringRows.Count(row=>row.Latest is not null)==1&&!recurringRows.Any(row=>row.PeriodKey=="completion"),"Periodic report must count only against its own period, without a fictitious completion obligation or blocking later periods");
+var periodsResponse=Value(await PeriodicReportPeriods.Read(910,Context("کاربر","a"),db));
+Check(periodsResponse.GetArrayLength()==3&&periodsResponse[0].GetProperty("submissions").GetArrayLength()==1&&periodsResponse[1].GetProperty("submissions").GetArrayLength()==0,"Period picker history must match scorecard periods");
+Check((await PeriodicReportPeriods.Read(910,Context("کاربر","b"),db)).GetType().Name=="ForbidHttpResult","Other user's period history exposed");
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale enablement/mobile checks, recipient/scope/privacy, exactly one queue message, retry idempotency, delivery audit/status and provisional messaging.");

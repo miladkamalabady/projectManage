@@ -1376,6 +1376,8 @@ app.MapPost("/api/resolutions/{id:int}/completion-report", async (int id, HttpRe
 });
 
 
+app.MapGet("/api/resolutions/{id:int}/report-periods", PeriodicReportPeriods.Read);
+
 app.MapPost("/api/resolutions/{id:int}/reports", async (int id, HttpRequest httpRequest, HttpContext context, AppDb db, IWebHostEnvironment environment) =>
 {
     var nationalId = context.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
@@ -1398,9 +1400,7 @@ app.MapPost("/api/resolutions/{id:int}/reports", async (int id, HttpRequest http
     if (ReportAttachments.Validate(resolution.RequiresReportAttachment, files) is { } fileError) return Results.BadRequest(new { error = fileError });
     if (text.Length == 0) return Results.BadRequest(new { error = "متن گزارش را وارد کنید." });
     if (text.Length > 5000) return Results.BadRequest(new { error = "متن گزارش حداکثر ۵۰۰۰ نویسه باشد." });
-    var today = DateOnly.FromDateTime(DateTime.Today);
-    var startDate = resolution.StartDate ?? resolution.MeetingDate;
-    var duePeriods = BuildDueReportPeriods(startDate, resolution.ReportFrequency, today);
+    var duePeriods = PeriodicReportPeriods.Due(resolution).Select(period=>(Key:period.Key,DueDate:period.Due)).ToList();
     if (duePeriods.Count == 0) return Results.BadRequest(new { error = "هنوز موعد نخستین گزارش این مصوبه نرسیده است." });
     var previousReports = await db.ResolutionReports.AsNoTracking().Where(report => report.ResolutionId == id && report.NationalId == nationalId && report.ReportType == "periodic")
         .Select(report => new { report.Id, report.PeriodKey, report.SubmittedAt }).ToListAsync(context.RequestAborted);
@@ -1411,7 +1411,11 @@ app.MapPost("/api/resolutions/{id:int}/reports", async (int id, HttpRequest http
         return Results.Conflict(new { requiresConfirmation = true, previousReportId = latestReport.Id, submittedAt = latestReport.SubmittedAt,
             error = "برای این مصوبه در یک ماه اخیر گزارش دوره‌ای ثبت کرده‌اید. آیا مایل به ثبت مجدد هستید؟" });
     var submittedPeriods = previousReports.Select(report => PeriodicReportPolicy.BaseKey(report.PeriodKey)).ToHashSet();
-    var period = duePeriods.FirstOrDefault(value => !submittedPeriods.Contains(value.Key));
+    var selectedPeriod = form?["periodKey"].ToString();
+    if (!string.IsNullOrWhiteSpace(selectedPeriod) && !duePeriods.Any(period=>period.Key==selectedPeriod))
+        return Results.BadRequest(new { error = "دوره انتخاب‌شده معتبر نیست یا موعد آن نرسیده است." });
+    var period = !string.IsNullOrWhiteSpace(selectedPeriod) ? duePeriods.First(value=>value.Key==selectedPeriod)
+        : duePeriods.FirstOrDefault(value => !submittedPeriods.Contains(value.Key));
     if (string.IsNullOrEmpty(period.Key)) period = duePeriods.Last();
     var reportPeriodKey = submittedPeriods.Contains(period.Key) ? PeriodicReportPolicy.RepeatKey(period.Key) : period.Key;
     var personName = await db.Users.Where(person => person.NationalId == nationalId).Select(person => person.DisplayName).FirstOrDefaultAsync() ?? context.User.Identity?.Name ?? nationalId;
@@ -1567,7 +1571,7 @@ app.MapGet("/api/reports/submissions", async (AppDb db, HttpContext context, str
         report.SubmittedAt,
         report.ApprovalStatus,
         report.AdminFeedback,
-        DueDate = report.ReportType == "periodic" ? report.PeriodKey.Split(':').LastOrDefault() : null,
+        DueDate = report.ReportType == "periodic" ? PeriodicReportPolicy.BaseKey(report.PeriodKey).Split(':').LastOrDefault() : null,
         Attachments = attachments.Where(file => file.ResolutionReportId == report.Id).ToList()
     }).ToList();
     return page.HasValue ? Results.Ok(new { items, total, page = Math.Max(1, page.Value), pageSize = 50 }) : Results.Ok((object)items);
@@ -2390,34 +2394,6 @@ app.MapPost("/api/reports/warnings/{nationalId}", async (string nationalId, AppD
     await db.SaveChangesAsync(context.RequestAborted);
     return Results.Ok(new { inApp = true, queued, count = delayed.Count, reason = queued ? "" : "اعلان داخل سامانه ثبت شد؛ شمارهٔ موبایل این کاربر ثبت نشده است." });
 });
-static List<(string Key, DateOnly DueDate)> BuildDueReportPeriods(DateOnly startDate, string frequency, DateOnly today)
-{
-    var periods = new List<(string Key, DateOnly DueDate)>();
-    if (today < startDate) return periods;
-    if (frequency == "daily")
-    {
-        for (var date = startDate; date <= today; date = date.AddDays(1))
-            periods.Add(("daily:" + date.ToString("yyyy-MM-dd"), date));
-    }
-    else if (frequency == "weekly")
-    {
-        for (var dueDate = startDate.AddDays(7); dueDate <= today; dueDate = dueDate.AddDays(7))
-            periods.Add(("weekly:" + dueDate.ToString("yyyy-MM-dd"), dueDate));
-    }
-    else if (frequency == "monthly")
-    {
-        for (var month = 1; ; month++)
-        {
-            DateOnly dueDate;
-            try { dueDate = startDate.AddMonths(month); }
-            catch (ArgumentOutOfRangeException) { break; }
-            if (dueDate > today) break;
-            periods.Add(("monthly:" + dueDate.ToString("yyyy-MM-dd"), dueDate));
-        }
-    }
-    return periods;
-}
-
 static string? ExtractProvince(string title)
 {
     var clean = title.Trim();
