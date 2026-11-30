@@ -148,7 +148,7 @@ static class PerformanceReport
             (term.Length==0||Normalize(user.DisplayName+" "+user.NationalId+" "+user.Title+" "+user.Unit).Contains(term))&&
             (string.IsNullOrWhiteSpace(province)||Normalize(user.Title+" "+user.Unit+" "+user.Province).Contains(Normalize(province)))&&
             (!unit.HasValue||data.Members.GetValueOrDefault(unit.Value,[]).Contains(user.NationalId)||Normalize(user.Unit)==Normalize(data.Groups.GetValueOrDefault(unit.Value,"\u0001")))).ToList();
-        var cards=candidates.Select(user=>{ct.ThrowIfCancellationRequested();return Evaluate(data,user);}).Where(card=>status!="pending-review"||card.PendingReviews>0).Where(card=>status!="overdue"||card.AverageDelay>0).Where(card=>status!="no-data"||card.Obligations==0).OrderByDescending(card=>card.PendingReviews).ThenByDescending(card=>card.AverageDelay).ThenBy(card=>card.DisplayName).ToList();
+        var cards=candidates.Select(user=>{ct.ThrowIfCancellationRequested();return Evaluate(data,user);}).Where(card=>status!="pending-review"||card.PendingReviews>0).Where(card=>status!="overdue"||card.AverageDelay>0).Where(card=>status!="no-data"||card.Obligations==0).OrderByDescending(card=>card.Score).ThenBy(card=>card.DisplayName).ThenBy(card=>card.NationalId).ToList();
         var summary=new{users=cards.Count,provisionalUsers=cards.Count(card=>card.Provisional),assessed=cards.Count(card=>card.Score.HasValue),averageScore=cards.Any(card=>card.Score.HasValue)?Math.Round(cards.Where(card=>card.Score.HasValue).Average(card=>card.Score!.Value),1):(double?)null,pendingReviews=cards.Sum(card=>card.PendingReviews),overdueUsers=cards.Count(card=>card.AverageDelay>0)};
         page=Math.Max(1,page);
         if(!string.IsNullOrWhiteSpace(person))
