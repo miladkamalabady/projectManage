@@ -28,6 +28,12 @@ var snapshot=await PerformanceReport.Read(db,Context().User,start,end,null,Cance
 Check(snapshot.Works.Count==5,"Information/cancelled/committee exclusion");Check(!JsonSerializer.Serialize(snapshot).Contains("PRIVATE BODY"),"Body text loaded into summary");
 var card=PerformanceReport.Evaluate(snapshot,snapshot.People["a"]);
 Check(card.TaskCount==4&&card.Obligations==2,"Assignments counted more than once or unexpired tasks penalized");Check(card.ValidReports==2&&card.Coverage==100&&card.OnTimePercent==50,"Duplicate/rejected report handling");Check(card.PendingReviews==0&&!card.Provisional&&card.QualityAverage==70&&card.Score==77.5,"Pending quality treated as zero");Check(card.AverageDelay==0.5&&card.CompleteDocuments==1,"Timeliness or attachment coverage");
+var narrowSnapshot=await PerformanceReport.Read(db,Context().User,start,new DateOnly(2026,1,11),null,CancellationToken.None);
+var narrowCard=PerformanceReport.Evaluate(narrowSnapshot,narrowSnapshot.People["a"]);
+var lateRow=PerformanceReport.Obligations(narrowSnapshot,"a").Single(row=>row.Work.Id==2);
+Check(narrowCard.Obligations==2&&narrowCard.ValidReports==2&&lateRow.Latest?.Id==3&&lateRow.DelayDays==1,"A report after the selected end date must remain submitted with its actual delay");
+var narrowDetail=Value(await PerformanceReport.Get(Context(),db,"2026-01-01","2026-01-11",null,null,null,null,null,"a"));
+Check(narrowDetail.GetProperty("items").EnumerateArray().Single(row=>row.GetProperty("resolutionId").GetInt32()==2).GetProperty("hasReport").GetBoolean(),"Filtered detail incorrectly labels late report as not sent");
 var invalid=await PerformanceReport.Review(Context(),db,new(1,"a",2,"needs-work",""));Check(invalid.GetType().Name.StartsWith("BadRequest"),"Missing review explanation accepted");Check((await PerformanceReport.Review(Context("ادمین","a"),db,new(1,"a",2,"complete",""))).GetType().Name.StartsWith("BadRequest"),"Self review accepted");
 Check((await PerformanceReport.Review(Context("ادمین دستورات ویژه وزیر"),db,new(1,"a",2,"complete",""))).GetType().Name=="NotFound","Review scope bypass");
 await PerformanceReport.Review(Context(),db,new(1,"a",2,"complete","مستندات کافی است"));await PerformanceReport.Review(Context(),db,new(2,"a",3,"acceptable",""));

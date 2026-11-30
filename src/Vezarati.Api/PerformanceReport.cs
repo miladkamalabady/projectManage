@@ -66,7 +66,7 @@ static class PerformanceReport
         var result=new List<Obligation>();
         foreach(var work in data.ByPerson[nationalId])
         {
-            var submissions=data.ByPair[(work.Id,nationalId)].Where(report=>Day(report.SubmittedAt)<=data.To&&report.ApprovalStatus!="rejected").ToList();
+            var submissions=data.ByPair[(work.Id,nationalId)].Where(report=>report.ApprovalStatus!="rejected").ToList();
             var completedAt=work.Status=="completed" ? submissions.Where(report=>report.Type!="periodic").Select(report=>(DateOnly?)Day(report.SubmittedAt)).Max()??(work.UpdatedAt.HasValue?Day(work.UpdatedAt.Value):null):null;
             var periods=Periods(work,data.From,data.To,completedAt).ToList();
             if(work.DueDate>=data.From&&work.DueDate<=data.To)periods.Add(("completion",work.DueDate.Value));

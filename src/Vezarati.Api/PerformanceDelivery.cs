@@ -19,7 +19,7 @@ static class PerformanceDelivery
     public static string Message(PerformanceReport.Card card,DateOnly from,DateOnly to,string scope)
     {
         var text="📋 کارنامه عملکرد\n"+card.DisplayName+" گرامی\nبازه موعدها: "+JalaliDate.FromGregorian(from)+" تا "+JalaliDate.FromGregorian(to)+"\nمحدوده: "+scope+
-            "\nمصوبات ارجاعی: "+card.TaskCount+"\nتعهدهای سررسیدشده: "+card.Obligations+"\nپاسخ معتبر: "+card.ValidReports;
+            "\nوضعیت گزارش‌ها تا زمان تهیه کارنامه؛ شامل ارسال‌های پس از پایان بازه\nمصوبات ارجاعی: "+card.TaskCount+"\nتعهدهای سررسیدشده: "+card.Obligations+"\nپاسخ معتبر: "+card.ValidReports;
         if(card.Score.HasValue)
             text+="\nپوشش گزارش‌دهی: "+Number(card.Coverage)+"٪\nارسال به‌موقع: "+Number(card.OnTimePercent)+"٪\nمیانگین تأخیر: "+Number(card.AverageDelay)+" روز\nامتیاز: "+Number(card.Score)+" از ۱۰۰";
         else text+="\nامتیاز صادر نشده؛ در این بازه تعهد دارای موعد قابل ارزیابی ندارید.";
