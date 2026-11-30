@@ -24,7 +24,8 @@ static class PerformanceReport
     }
     public sealed record Card(string NationalId,string DisplayName,string Title,string Unit,int TaskCount,int Obligations,int ValidReports,int OnTime,
         double Coverage,double OnTimePercent,double AverageDelay,int PendingReviews,double? QualityAverage,int RequiredDocuments,int CompleteDocuments,
-        double? Score,bool Provisional,int WithoutDeadline,int DelegatedReports);
+        double? Score,bool Provisional,int WithoutDeadline,int DelegatedReports)
+    { public int PeriodicReports { get; init; } public int FinalReports { get; init; } }
     public sealed record ReviewRequest(int ResolutionId,string NationalId,int? ReportId,string Grade,string? Comment,DateTimeOffset? SubmittedAt=null);
     public static DateOnly Day(DateTimeOffset date) => DateOnly.FromDateTime(date.ToOffset(TimeSpan.FromHours(3.5)).DateTime);
     static string Normalize(string value) => value.Replace("ي","ی").Replace("ك","ک").Replace("‌"," ").Trim();
@@ -66,9 +67,28 @@ static class PerformanceReport
         var result=new List<Obligation>();
         foreach(var work in data.ByPerson[nationalId])
         {
-            var submissions=data.ByPair[(work.Id,nationalId)].Where(report=>report.ApprovalStatus!="rejected").ToList();
+            var submissions=data.ByPair[(work.Id,nationalId)].Where(report=>work.Periodic||report.ApprovalStatus!="rejected").ToList();
             var periods=Periods(work,data.From,data.To,null).ToList();
-            if(!work.Periodic&&work.DueDate>=data.From&&work.DueDate<=data.To)periods.Add(("completion",work.DueDate.Value));
+            if(work.Periodic)
+            {
+                var selected=periods.Count>0||work.DueDate>=data.From&&work.DueDate<=data.To;
+                if(!selected)continue;
+                foreach(var report in submissions.Where(report=>report.Type=="periodic").OrderBy(report=>report.SubmittedAt))
+                {
+                    var baseKey=PeriodicReportPolicy.BaseKey(report.PeriodKey);
+                    var due=DateOnly.TryParse(baseKey.Split(':').LastOrDefault(),out var parsed)?parsed:Day(report.SubmittedAt);
+                    result.Add(new(work,report.PeriodKey+":"+report.Key,due,report,report,Math.Max(0,Day(report.SubmittedAt).DayNumber-due.DayNumber),data.Reviews.GetValueOrDefault(report.Key)??DefaultQuality(report.SubmittedAt)));
+                }
+                var final=submissions.Where(report=>report.Type!="periodic").OrderBy(report=>report.SubmittedAt).ToList();
+                if(final.Count>0)
+                {
+                    var last=final.Last();var due=work.DueDate??Day(final.First().SubmittedAt);
+                    result.Add(new(work,"completion",due,final.First(),last,Math.Max(0,Day(final.First().SubmittedAt).DayNumber-due.DayNumber),data.Reviews.GetValueOrDefault(last.Key)??DefaultQuality(last.SubmittedAt)));
+                }
+                if(submissions.Count==0)result.Add(new(work,"periodic",work.DueDate??periods.First().Due,null,null,Math.Max(0,data.To.DayNumber-(work.DueDate??periods.First().Due).DayNumber),null));
+                continue;
+            }
+            if(work.DueDate>=data.From&&work.DueDate<=data.To)periods.Add(("completion",work.DueDate.Value));
             foreach(var (key,due) in periods)
             {
                 var reports=submissions.Where(report=>key=="completion"?report.Type!="periodic":report.Type=="periodic"&&PeriodicReportPolicy.BaseKey(report.PeriodKey)==key).OrderBy(report=>report.SubmittedAt).ToList();
@@ -96,8 +116,8 @@ static class PerformanceReport
             score=Math.Round(weighted/weight,1);
         }
         var delegated=data.ByReporter[person.NationalId].Count(report=>!data.Recipients[report.ResolutionId].Contains(person.NationalId)&&Day(report.SubmittedAt)>=data.From&&Day(report.SubmittedAt)<=data.To);
-        return new(person.NationalId,person.DisplayName,person.Title,person.Unit,works.Count,rows.Count,valid.Count,onTime,Math.Round(coverage,1),Math.Round(timely,1),rows.Count==0?0:Math.Round(rows.Average(row=>row.DelayDays),1),pending,
-            quality.HasValue?Math.Round(quality.Value,1):null,documents.Count,completeDocs,score,pending>0,works.Count(work=>!work.DueDate.HasValue),delegated);
+        return new Card(person.NationalId,person.DisplayName,person.Title,person.Unit,works.Count,rows.Count,valid.Count,onTime,Math.Round(coverage,1),Math.Round(timely,1),rows.Count==0?0:Math.Round(rows.Average(row=>row.DelayDays),1),pending,
+            quality.HasValue?Math.Round(quality.Value,1):null,documents.Count,completeDocs,score,pending>0,works.Count(work=>!work.DueDate.HasValue),delegated){PeriodicReports=valid.Count(row=>row.Latest!.Type=="periodic"),FinalReports=valid.Count(row=>row.Latest!.Type!="periodic")};
     }
 
     public static async Task<Snapshot> Read(AppDb db,ClaimsPrincipal user,DateOnly from,DateOnly to,string? type,CancellationToken ct)
@@ -165,7 +185,7 @@ static class PerformanceReport
             var selected=rows.Skip((page-1)*50).Take(50).ToList();var workIds=selected.Select(row=>row.Work.Id).ToList();
             var titles=await db.Resolutions.AsNoTracking().Where(work=>workIds.Contains(work.Id)).ToDictionaryAsync(work=>work.Id,work=>work.Text,ct);
             var delegated=data.ByReporter[person].Where(report=>!data.Recipients[report.ResolutionId].Contains(person)&&Day(report.SubmittedAt)>=start&&Day(report.SubmittedAt)<=end).OrderByDescending(report=>report.SubmittedAt).Take(50).Select(report=>new{resolutionId=report.ResolutionId,number=data.Works.First(work=>work.Id==report.ResolutionId).Number,reportId=report.Id,submittedAt=report.SubmittedAt,quality=data.Reviews.GetValueOrDefault(report.Key),canReview=context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person});
-            return Results.Ok(new{from=start,to=end,card=Evaluate(data,user),total=rows.Count,page,delegated,deliveries=await PerformanceDelivery.History(db,context.User,person,ct),items=selected.Select(row=>new{resolutionId=row.Work.Id,row.Work.Number,text=titles.GetValueOrDefault(row.Work.Id,""),row.PeriodKey,row.DueDate,row.DelayDays,hasReport=row.Latest is not null,onTime=row.First is not null&&Day(row.First.SubmittedAt)<=row.DueDate,reportId=row.Latest?.Id,submittedAt=row.Latest?.SubmittedAt,requiredAttachment=row.Work.RequiresFile,hasFiles=row.Latest?.HasFiles,quality=row.Review,canReview=row.Latest is not null&&context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person})});
+            return Results.Ok(new{from=start,to=end,card=Evaluate(data,user),total=rows.Count,page,delegated,deliveries=await PerformanceDelivery.History(db,context.User,person,ct),items=selected.Select(row=>new{resolutionId=row.Work.Id,row.Work.Number,text=titles.GetValueOrDefault(row.Work.Id,""),row.PeriodKey,row.DueDate,row.DelayDays,reportType=row.Latest?.Type,hasReport=row.Latest is not null,onTime=row.First is not null&&Day(row.First.SubmittedAt)<=row.DueDate,reportId=row.Latest?.Id,submittedAt=row.Latest?.SubmittedAt,requiredAttachment=row.Work.RequiresFile,hasFiles=row.Latest?.HasFiles,quality=row.Review,canReview=row.Latest is not null&&context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person})});
         }
         return Results.Ok(new{from=start,to=end,summary,total=cards.Count,page,items=cards.Skip((page-1)*50).Take(50)});
     }

@@ -17,8 +17,11 @@ internal static class PeriodicReportPeriods
         if(!work.PublishToAll&&!direct&&!member&&!await MinisterLiaisonAccess.CanRespond(db,context.User,id))return Results.Forbid();
         if(!work.RequiresPeriodicReport||work.IsForInformation||work.IsCommitteeDraft)return Results.BadRequest();
         var reports=await db.ResolutionReports.AsNoTracking().Where(report=>report.ResolutionId==id&&report.NationalId==person&&report.ReportType=="periodic")
-            .OrderByDescending(report=>report.SubmittedAt).Select(report=>new{report.PeriodKey,report.SubmittedAt,report.ApprovalStatus}).ToListAsync(context.RequestAborted);
-        return Results.Ok(Due(work).Select(period=>new{period.Key,dueDate=period.Due,
-            submissions=reports.Where(report=>PeriodicReportPolicy.BaseKey(report.PeriodKey)==period.Key).Select(report=>new{report.SubmittedAt,report.ApprovalStatus})}));
+            .OrderByDescending(report=>report.SubmittedAt).Select(report=>new{report.PeriodKey,report.SubmittedAt,report.ApprovalStatus,report.Text}).ToListAsync(context.RequestAborted);
+        var due=Due(work);var available=due.Select(period=>period.Key).ToHashSet();
+        var keys=due.Select(period=>period.Key).Concat(reports.Select(report=>PeriodicReportPolicy.BaseKey(report.PeriodKey))).Distinct();
+        return Results.Ok(keys.Select(key=>new{key,available=available.Contains(key),
+            dueDate=DateOnly.TryParse(key.Split(':').LastOrDefault(),out var date)?(DateOnly?)date:null,
+            submissions=reports.Where(report=>PeriodicReportPolicy.BaseKey(report.PeriodKey)==key).Select(report=>new{report.SubmittedAt,report.ApprovalStatus,report.Text})}));
     }
 }
