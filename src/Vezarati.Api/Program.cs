@@ -991,10 +991,10 @@ app.MapGet("/api/resolutions", async (HttpContext context, AppDb db, string? vie
             };
         }));
     }
-    await ResolutionStatusUpdater.RefreshResolutionStatuses(db);
+    // Statuses are refreshed after writes and by ResolutionStatusRefreshService every five minutes.
     var id = context.User.FindFirstValue(ClaimTypes.NameIdentifier)!;
     var isAdmin = AdminAccess.IsAdmin(context.User);
-    var records = await AdminAccess.Filter(db.Resolutions.AsNoTracking(), context.User, db).Include(r => r.Assignments).Include(r => r.Progress).Include(r => r.Attachments.Where(attachment => isAdmin || (!attachment.ResolutionReportId.HasValue && (attachment.ApprovedForAll || attachment.Resolution!.IsCommitteeDraft)))).Include(r => r.Events).Include(r => r.GroupAssignments).ThenInclude(a => a.Group).Include(r => r.Meeting).ThenInclude(meeting => meeting!.Attachments).OrderByDescending(r => r.MeetingDate).ToListAsync();
+    var records = await ResolutionReadQueries.Full(db, context.User, isAdmin).ToListAsync(context.RequestAborted);
     foreach (var resolution in records)
     {
         resolution.MeetingAttachments = resolution.Meeting?.Attachments ?? [];
@@ -2405,14 +2405,8 @@ static string? ExtractProvince(string title)
 
 static async Task<Dictionary<string, string>> LoadPersonDisplayNames(AppDb db)
 {
-    var names = new Dictionary<string, string>(StringComparer.Ordinal);
-    foreach (var member in await db.GroupMembers.AsNoTracking().ToListAsync())
-        if (!string.IsNullOrWhiteSpace(member.DisplayName)) names[member.NationalId] = member.DisplayName;
-    foreach (var user in await db.Users.AsNoTracking().Select(user => new { user.NationalId, user.DisplayName }).ToListAsync())
-        if (!string.IsNullOrWhiteSpace(user.DisplayName)) names[user.NationalId] = user.DisplayName;
-    foreach (var person in await db.Users.AsNoTracking().Select(person => new { person.NationalId, person.DisplayName }).ToListAsync())
-        if (!string.IsNullOrWhiteSpace(person.DisplayName)) names[person.NationalId] = person.DisplayName;
-    return names;
+    return await db.Users.AsNoTracking().Where(user=>user.DisplayName!="")
+        .ToDictionaryAsync(user=>user.NationalId,user=>user.DisplayName);
 }
 
 static string ResolutionStatusLabel(string status) => status switch
@@ -2486,7 +2480,7 @@ static class ResolutionStatusUpdater
             await db.Resolutions.Where(item => item.IsCommitteeDraft && item.Status != "closed" && item.DueDate < provincialDate)
                 .ExecuteUpdateAsync(update => update.SetProperty(item => item.Status, "closed"));
             var records = await db.Resolutions.Where(item => !item.IsArchived && !item.IsCommitteeDraft && item.Status != "completed" && item.Status != "cancelled")
-                .Include(item => item.Progress).Include(item => item.Assignments).Include(item => item.GroupAssignments).Include(item => item.Events).ToListAsync();
+                .AsSplitQuery().Include(item => item.Progress).Include(item => item.Assignments).Include(item => item.GroupAssignments).Include(item => item.Events).ToListAsync();
             if (records.Count == 0) return;
             var groupIds = records.SelectMany(item => item.GroupAssignments.Select(group => group.GroupId)
                 .Concat(item.GroupId.HasValue ? new[] { item.GroupId.Value } : Array.Empty<int>())).Distinct().ToList();
@@ -2494,7 +2488,7 @@ static class ResolutionStatusUpdater
                 : (await db.GroupMembers.Where(member => groupIds.Contains(member.GroupId)).Select(member => new { member.GroupId, member.NationalId }).ToListAsync())
                     .Select(member => (member.GroupId, member.NationalId)).ToList();
             var directoryIds = await db.Users.Select(person => person.NationalId).ToListAsync();
-            var userIds = await db.Users.Select(user => user.NationalId).ToListAsync();
+
             var changed = false;
             foreach (var item in records)
             {
@@ -2506,7 +2500,7 @@ static class ResolutionStatusUpdater
                     var linkedGroups = item.GroupAssignments.Select(group => group.GroupId).ToHashSet();
                     if (item.GroupId.HasValue) linkedGroups.Add(item.GroupId.Value);
                     recipients.UnionWith(memberships.Where(member => linkedGroups.Contains(member.GroupId)).Select(member => member.NationalId));
-                    if (item.PublishToAll) { recipients.UnionWith(directoryIds); recipients.UnionWith(userIds); }
+                    if (item.PublishToAll) { recipients.UnionWith(directoryIds); }
                     if (recipients.Count > 0)
                     {
                         var done = item.Progress.Where(progress => progress.Status == "completed").Select(progress => progress.NationalId).ToHashSet(StringComparer.Ordinal);

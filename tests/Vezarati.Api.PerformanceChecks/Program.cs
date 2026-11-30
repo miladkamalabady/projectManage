@@ -94,4 +94,11 @@ Check(recurringRows.Count==2&&recurringRows.Count(row=>row.PeriodKey=="completio
 var recurringCard=PerformanceReport.Evaluate(recurringSnapshot,recurringSnapshot.People["a"]);
 Check(recurringCard.PeriodicReports>=1&&recurringCard.FinalReports>=1,"Report counts missing from scorecard");
 Check(periodsResponse[0].GetProperty("submissions")[0].GetProperty("text").GetString()=="گزارش دوره اول","User history must contain previous report text");
+using(var sqlDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseSqlServer("Server=localhost;Database=sql-shape-check;Integrated Security=true;TrustServerCertificate=true").Options,NullLogger<AppDb>.Instance))
+{
+    var splitQuery=ResolutionReadQueries.Full(sqlDb,Context().User,true);
+    var splitSql=splitQuery.ToQueryString();var joinedSql=splitQuery.AsSingleQuery().ToQueryString();
+    Check(joinedSql.Contains("[ResolutionEvents]")&&joinedSql.Contains("[ResolutionAttachments]"),"Fixture must include the full resolution collections");
+    Check(!splitSql.Contains("[ResolutionEvents]")&&!splitSql.Contains("[ResolutionAttachments]"),"Full list query must not multiply events and attachments in its root SQL");
+}
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale enablement/mobile checks, recipient/scope/privacy, exactly one queue message, retry idempotency, delivery audit/status and provisional messaging.");
