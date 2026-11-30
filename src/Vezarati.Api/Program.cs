@@ -1401,16 +1401,25 @@ app.MapPost("/api/resolutions/{id:int}/reports", async (int id, HttpRequest http
     var startDate = resolution.StartDate ?? resolution.MeetingDate;
     var duePeriods = BuildDueReportPeriods(startDate, resolution.ReportFrequency, today);
     if (duePeriods.Count == 0) return Results.BadRequest(new { error = "هنوز موعد نخستین گزارش این مصوبه نرسیده است." });
-    var submittedPeriods = await db.ResolutionReports.Where(report => report.ResolutionId == id && report.NationalId == nationalId && report.ReportType == "periodic").Select(report => report.PeriodKey).ToListAsync();
+    var previousReports = await db.ResolutionReports.AsNoTracking().Where(report => report.ResolutionId == id && report.NationalId == nationalId && report.ReportType == "periodic")
+        .Select(report => new { report.Id, report.PeriodKey, report.SubmittedAt }).ToListAsync(context.RequestAborted);
+    var latestReport = previousReports.OrderByDescending(report => report.SubmittedAt).FirstOrDefault();
+    var acknowledgedReport = form?["acknowledgedReportId"].ToString();
+    if (latestReport is not null && PeriodicReportPolicy.IsRecent(latestReport.SubmittedAt, DateTimeOffset.UtcNow)
+        && acknowledgedReport != latestReport.Id.ToString())
+        return Results.Conflict(new { requiresConfirmation = true, previousReportId = latestReport.Id, submittedAt = latestReport.SubmittedAt,
+            error = "برای این مصوبه در یک ماه اخیر گزارش دوره‌ای ثبت کرده‌اید. آیا مایل به ثبت مجدد هستید؟" });
+    var submittedPeriods = previousReports.Select(report => PeriodicReportPolicy.BaseKey(report.PeriodKey)).ToHashSet();
     var period = duePeriods.FirstOrDefault(value => !submittedPeriods.Contains(value.Key));
-    if (string.IsNullOrEmpty(period.Key)) return Results.Conflict(new { error = "گزارش این دوره قبلاً ثبت شده و موعد بعدی هنوز نرسیده است." });
+    if (string.IsNullOrEmpty(period.Key)) period = duePeriods.Last();
+    var reportPeriodKey = submittedPeriods.Contains(period.Key) ? PeriodicReportPolicy.RepeatKey(period.Key) : period.Key;
     var personName = await db.Users.Where(person => person.NationalId == nationalId).Select(person => person.DisplayName).FirstOrDefaultAsync() ?? context.User.Identity?.Name ?? nationalId;
     var submittedAt = DateTimeOffset.UtcNow;
     var writtenPaths = new List<string>();
     await using var transaction = await db.Database.BeginTransactionAsync();
     try
     {
-    var report = new ResolutionReport { ResolutionId = id, NationalId = nationalId, UserName = personName, Text = text, ReportType = "periodic", PeriodKey = period.Key, ApprovalStatus = "approved", SubmittedAt = submittedAt };
+    var report = new ResolutionReport { ResolutionId = id, NationalId = nationalId, UserName = personName, Text = text, ReportType = "periodic", PeriodKey = reportPeriodKey, ApprovalStatus = "approved", SubmittedAt = submittedAt };
     db.ResolutionReports.Add(report);
     db.Events.Add(new ResolutionEvent { ResolutionId = id, NationalId = nationalId, UserName = personName, Text = "گزارش دوره‌ای (" + period.Key + ") برای مصوبه " + resolution.Number + " ثبت شد.", CreatedAt = submittedAt });
     db.Notifications.Add(new UserNotification { NationalId = primaryAdminNationalId, ResolutionId = id, Type = "periodic-report", DateKey = id + ":" + submittedAt.ToUnixTimeMilliseconds(), Text = "گزارش دوره‌ای جدید از " + personName + " برای مصوبه " + resolution.Number + " ثبت شد.", CreatedAt = submittedAt });

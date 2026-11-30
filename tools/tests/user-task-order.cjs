@@ -1,0 +1,10 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const root=path.resolve(__dirname,'../..'),ts=require(path.join(root,'src/Vezarati.Web/node_modules/typescript'));
+const output={};new Function('exports',ts.transpileModule(fs.readFileSync(path.join(root,'src/Vezarati.Web/src/userTaskOrder.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText)(output);
+const work=(id,status,personal)=>({id,status,progress:personal?[{nationalId:'me',status:personal},{nationalId:'other',status:'completed'}]:[]});
+const active=work(1,'completed','in_progress'),completed=work(2,'in_progress','completed'),untouched=work(3,'before');
+assert.equal(output.personalTaskStatus(active,'me'),'in_progress');assert.equal(output.personalTaskStatus(completed,'me'),'completed');
+assert.deepEqual(output.orderUserTasks([completed,active,untouched],'me').map(item=>item.id),[1,3,2]);
+assert.deepEqual(output.orderUserTasks([active,untouched,completed],'me',[1]).map(item=>item.id),[3,1,2]);
+assert.equal(output.personalTaskStatus(work(4,'cancelled','in_progress'),'me'),'cancelled');
+console.log('PASS: personal status overrides overall status; completed and just-submitted tasks move last without removing tasks or disturbing remaining order.');

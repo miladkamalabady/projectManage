@@ -54,4 +54,14 @@ Check(Value(await PerformanceDelivery.Send(Context(),db,delivery)).GetProperty("
 var history=JsonSerializer.SerializeToElement(await PerformanceDelivery.History(db,Context().User,"a",CancellationToken.None),new JsonSerializerOptions(JsonSerializerDefaults.Web));Check(history.GetArrayLength()==1&&history[0].GetProperty("status").GetString()=="pending","Delivery audit/status missing");message.Status="sent";message.SentAtUnixMs=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();await db.SaveChangesAsync();history=JsonSerializer.SerializeToElement(await PerformanceDelivery.History(db,Context().User,"a",CancellationToken.None),new JsonSerializerOptions(JsonSerializerDefaults.Web));Check(history[0].GetProperty("status").GetString()=="sent","Actual send status not reflected");
 var userB=await db.Users.SingleAsync(user=>user.NationalId=="b");userB.Mobile="09120000001";await db.SaveChangesAsync();await PerformanceDelivery.Send(Context(),db,new("b",Guid.NewGuid().ToString(),"2026-01-01","2026-01-31","all"));Check((await db.BaleMessageQueue.OrderByDescending(queue=>queue.Id).FirstAsync()).Text.Contains("کارنامه موقت"),"Provisional scorecard presented as final");
 var hiddenHistory=JsonSerializer.SerializeToElement(await PerformanceDelivery.History(db,Context("ادمین دستورات ویژه وزیر","scoped-admin").User,"a",CancellationToken.None));Check(hiddenHistory.GetArrayLength()==0,"Scoped sender can read another sender's delivery history");
+var repeatNow=new DateTimeOffset(2026,3,31,10,0,0,TimeSpan.Zero);
+Check(PeriodicReportPolicy.IsRecent(repeatNow.AddDays(-5),repeatNow)&&!PeriodicReportPolicy.IsRecent(repeatNow.AddMonths(-1),repeatNow),"Recent-report warning boundary");
+var repeatedKey=PeriodicReportPolicy.RepeatKey("weekly:2026-01-08");
+Check(PeriodicReportPolicy.BaseKey(repeatedKey)=="weekly:2026-01-08"&&repeatedKey!=PeriodicReportPolicy.RepeatKey("weekly:2026-01-08"),"Repeat keys must preserve period and uniqueness");
+var repeatedWork=periodic with{Id=900};
+var firstPeriodic=new PerformanceReport.Submission(900,900,"a","periodic","weekly:2026-01-08",At(8),"approved",false);
+var latestPeriodic=firstPeriodic with{Id=901,PeriodKey=repeatedKey,SubmittedAt=At(9)};
+var repeatSnapshot=new PerformanceReport.Snapshot(new(){["a"]=snapshot.People["a"]},[repeatedWork],new(){[900]=["a"]},[firstPeriodic,latestPeriodic],new(),start,end,new(),new());
+var repeatedObligation=PerformanceReport.Obligations(repeatSnapshot,"a").Single(row=>row.PeriodKey=="weekly:2026-01-08");
+Check(repeatedObligation.First?.Id==900&&repeatedObligation.Latest?.Id==901,"Repeated report must retain first timeliness and use latest quality without extra credit");
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale enablement/mobile checks, recipient/scope/privacy, exactly one queue message, retry idempotency, delivery audit/status and provisional messaging.");

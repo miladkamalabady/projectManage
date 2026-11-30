@@ -65,7 +65,7 @@ static class PerformanceReport
             if(work.DueDate>=data.From&&work.DueDate<=data.To)periods.Add(("completion",work.DueDate.Value));
             foreach(var (key,due) in periods)
             {
-                var reports=submissions.Where(report=>key=="completion"?report.Type!="periodic":report.Type=="periodic"&&report.PeriodKey==key).OrderBy(report=>report.SubmittedAt).ToList();
+                var reports=submissions.Where(report=>key=="completion"?report.Type!="periodic":report.Type=="periodic"&&PeriodicReportPolicy.BaseKey(report.PeriodKey)==key).OrderBy(report=>report.SubmittedAt).ToList();
                 var first=reports.FirstOrDefault();var latest=reports.LastOrDefault();
                 result.Add(new(work,key,due,first,latest,Math.Max(0,(first is null?data.To:Day(first.SubmittedAt)).DayNumber-due.DayNumber),latest is null?null:data.Reviews.GetValueOrDefault(latest.Key)));
             }
