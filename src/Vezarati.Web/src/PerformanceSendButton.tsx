@@ -14,7 +14,7 @@ export default function PerformanceSendButton({api,nationalId,name,from,to,type,
    const response=await api('/api/reports/performance/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nationalId,requestId:requestId.current,from,to,type})});
    const data=await response.json();
    if(!response.ok){if(response.status>=400&&response.status<500)requestId.current=null;throw Error(data.error||'ثبت ارسال کارنامه ناموفق بود.');}
-   setNotice(data.duplicate?'این درخواست قبلاً ثبت شده است.':'کارنامه در صف ارسال بله قرار گرفت.');requestId.current=null;onSent?.();
+   setNotice(data.duplicate?'این درخواست قبلاً ثبت شده است.':data.browserPushQueued?'کارنامه در صف بله و اعلان مرورگر قرار گرفت.':`کارنامه در صف ارسال بله قرار گرفت.${data.browserPushNotice?' '+data.browserPushNotice:''}`);requestId.current=null;onSent?.();
   }catch(error){setFailed(true);setNotice(error instanceof Error?error.message:'ثبت ارسال کارنامه ناموفق بود.');}finally{setBusy(false);}
  }
  return <span className="performance-send-control"><button type="button" className="secondary" aria-label={`ارسال کارنامه ${name} در بله`} disabled={busy} onClick={()=>void send()}>{busy?'در حال ثبت ارسال…':'ارسال کارنامه در بله'}</button>{notice&&<small role={failed?'alert':'status'}>{notice}</small>}</span>;

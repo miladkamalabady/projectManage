@@ -56,10 +56,12 @@ static class PerformanceDelivery
         if(string.IsNullOrWhiteSpace(mobile))return Results.BadRequest(new{error="برای این کاربر شماره موبایل ثبت نشده است."});
         var card=PerformanceReport.Evaluate(data,person);var now=DateTimeOffset.UtcNow;var text=Message(card,start,end,scope);
         var queue=new BaleQueuedMessage{NationalId=request.NationalId,Mobile=mobile,Text=text,Status="pending",CreatedAtUnixMs=now.ToUnixTimeMilliseconds(),NextAttemptAtUnixMs=now.ToUnixTimeMilliseconds()};
+        var browserPushQueued=await db.BrowserPushSubscriptions.AsNoTracking().AnyAsync(sub=>sub.NationalId==request.NationalId,ct);
         await using var transaction=await db.Database.BeginTransactionAsync(ct);
         try
         {
             db.BaleMessageQueue.Add(queue);
+            if(browserPushQueued)db.BrowserPushQueue.Add(new BrowserPushQueueItem{NationalId=request.NationalId,Title="کارنامه عملکرد شما آماده است",Text="ادمین کارنامه عملکرد شما را ارسال کرده است. برای مشاهده وارد سامانه شوید.",Url="/my-performance?from="+start.ToString("yyyy-MM-dd")+"&to="+end.ToString("yyyy-MM-dd"),Status="pending",CreatedAtUnixMs=now.ToUnixTimeMilliseconds(),NextAttemptAtUnixMs=now.ToUnixTimeMilliseconds()});
             db.Notifications.Add(new UserNotification{NationalId=request.NationalId,Type="performance-card",DateKey=key,Text=text,CreatedAt=now});
             await db.SaveChangesAsync(ct);
             var audit=new Audit(request.NationalId,senderId,context.User.Identity?.Name??"ادمین",start,end,scope,now,queue.Id,card.Score,card.Provisional);
@@ -72,7 +74,7 @@ static class PerformanceDelivery
             if(existing is not null){var audit=JsonSerializer.Deserialize<Audit>(existing)!;if(audit.SenderId!=senderId||audit.From!=start||audit.To!=end||audit.Scope!=scope)return Results.Conflict(new{error="شناسه درخواست با ارسال قبلی مطابقت ندارد."});return Results.Ok(new{queued=true,duplicate=true,audit.QueueId,audit.QueuedAt});}
             throw;
         }
-        return Results.Ok(new{queued=true,duplicate=false,queueId=queue.Id,queuedAt=now});
+        return Results.Ok(new{queued=true,duplicate=false,queueId=queue.Id,queuedAt=now,browserPushQueued,browserPushNotice=browserPushQueued?"":"کاربر اشتراک فعال اعلان مرورگر ندارد."});
     }
     public static async Task<object> History(AppDb db,ClaimsPrincipal user,string nationalId,CancellationToken ct)
     {
