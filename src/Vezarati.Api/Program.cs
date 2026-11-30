@@ -2250,7 +2250,7 @@ app.MapPost("/api/resolutions/{id:int}/warnings", async (int id, WarningRecipien
     if (nationalIds.Count == 0) return Results.BadRequest(new { error = "حداقل یک کاربر را انتخاب کنید." });
     if (nationalIds.Count > 100) return Results.BadRequest(new { error = "در هر نوبت حداکثر ۱۰۰ کاربر قابل انتخاب است." });
 
-    var resolution = await db.Resolutions
+    var resolution = await db.Resolutions.AsSplitQuery()
         .Where(item => item.Id == id && !item.IsArchived && item.Status != "cancelled")
         .Include(item => item.Assignments)
         .Include(item => item.Progress)
@@ -2334,66 +2334,9 @@ app.MapPost("/api/resolutions/{id:int}/warnings", async (int id, WarningRecipien
     await db.SaveChangesAsync(context.RequestAborted);
     return Results.Ok(new { resolutionId = id, resolutionNumber = resolution.Number, selected = nationalIds.Count, queued, inAppNotifications = inAppCount, failed = nationalIds.Count - queued, results });
 });
-app.MapPost("/api/reports/warnings/{nationalId}", async (string nationalId, AppDb db, HttpContext context) =>
-{
-    var normalizedId = NormalizeDigits(nationalId.Trim());
-    var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(3.5));
-    var records = await db.Resolutions.Where(item => !item.IsArchived && !item.IsCommitteeDraft && item.Status != "cancelled" && item.Status != "completed")
-        .Include(item => item.Assignments).Include(item => item.Progress).Include(item => item.Group).ThenInclude(group => group!.Members)
-        .Include(item => item.GroupAssignments).ThenInclude(assignment => assignment.Group).ThenInclude(group => group!.Members).ToListAsync(context.RequestAborted);
-    var delayed = records.Where(item =>
-    {
-        var status = item.Status == "completed" ? "completed" : item.Progress.FirstOrDefault(progress => progress.NationalId == normalizedId)?.Status ?? item.Status;
-        return status == "delayed" || status == "in_progress"
-            || (status != "completed" && item.DueDate.HasValue && item.DueDate.Value < today);
-    })
-        .Where(item => item.Assignments.Any(assignment => assignment.NationalId == normalizedId)
-            || item.Group?.Members.Any(member => member.NationalId == normalizedId) == true
-            || item.GroupAssignments.Any(assignment => assignment.Group?.Members.Any(member => member.NationalId == normalizedId) == true))
-        .ToList();
-    if (delayed.Count == 0) return Results.Conflict(new { error = "برای این شخص مصوبه دارای تأخیر پیدا نشد." });
-
-    var account = await db.Users.AsNoTracking().FirstOrDefaultAsync(user => user.NationalId == normalizedId, context.RequestAborted);
-    var directoryProfile = await db.Users.AsNoTracking().FirstOrDefaultAsync(person => person.NationalId == normalizedId, context.RequestAborted);
-    var displayName = directoryProfile?.DisplayName ?? account?.DisplayName ?? "کاربر";
-    var title = string.IsNullOrWhiteSpace(account?.Title) ? account?.OrgPositionDesc : account.Title;
-    var message = BaleMessageText.ForOverdueWarnings(displayName, delayed, normalizedId, title);
-    var now = DateTimeOffset.UtcNow;
-    db.Notifications.Add(new UserNotification
-    {
-        NationalId = normalizedId,
-        Type = "bale-warning",
-        DateKey = "bale-warning:" + Guid.NewGuid().ToString("N"),
-        Text = message,
-        CreatedAt = now
-    });
-    var mobile = account?.Mobile ?? "";
-    var queued = !string.IsNullOrWhiteSpace(mobile);
-    if (queued)
-    {
-        db.BaleMessageQueue.Add(new BaleQueuedMessage
-        {
-            NationalId = normalizedId,
-            Mobile = mobile,
-            Text = message,
-            Status = "pending",
-            CreatedAtUnixMs = now.ToUnixTimeMilliseconds(),
-            NextAttemptAtUnixMs = now.ToUnixTimeMilliseconds()
-        });
-        db.BrowserPushQueue.Add(new BrowserPushQueueItem
-        {
-            NationalId = normalizedId,
-            Title = "یادآوری پیگیری مصوبه",
-            Text = message,
-            Url = "/?resolution=" + delayed[0].Id,
-            Status = "pending",
-            CreatedAtUnixMs = now.ToUnixTimeMilliseconds(),
-            NextAttemptAtUnixMs = now.ToUnixTimeMilliseconds()
-        });
-    }
-    await db.SaveChangesAsync(context.RequestAborted);
-    return Results.Ok(new { inApp = true, queued, count = delayed.Count, reason = queued ? "" : "اعلان داخل سامانه ثبت شد؛ شمارهٔ موبایل این کاربر ثبت نشده است." });
-});
+app.MapPost("/api/reports/warnings/{nationalId}", ReportWarnings.Send);
+app.MapPost("/api/reports/warnings", (ReportWarnings.Request request, AppDb db, HttpContext context, ILogger<ReportWarnings> logger) => ReportWarnings.Send(request.NationalId,db,context,logger));
+app.MapGet("/api/reports/warnings", (HttpContext context) => {context.Response.Headers.Allow="POST";return Results.Json(new{error="برای ارسال هشدار از POST با بدنهٔ nationalId استفاده کنید."},statusCode:405);});
 static string? ExtractProvince(string title)
 {
     var clean = title.Trim();

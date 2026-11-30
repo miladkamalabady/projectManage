@@ -1567,15 +1567,15 @@ export default function App() {
   async function sendDelayWarning(person: Report["people"][number]) {
     if (person.delayed === 0 && person.pending === 0) return;
     setBusy(true); setMessage("");
+    const controller=new AbortController();const timer=window.setTimeout(()=>controller.abort(),35000);
     try {
-      const response = await fetchApi(`/api/reports/warnings/${encodeURIComponent(person.nationalId)}`, { method: "POST" });
+      const response = await fetchApi("/api/reports/warnings", { method: "POST",signal:controller.signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({nationalId:person.nationalId}) });
       const result = await response.json();
-      if (!response.ok) throw new Error(result?.error || "ارسال هشدار انجام نشد.");
+      if (!response.ok) throw new Error(result?.error || result?.detail || "ارسال هشدار انجام نشد.");
       setMessage(result.queued ? `اعلان برای ${person.displayName} در سامانه ثبت و در صف ارسال بله قرار گرفت.` : result.reason || "اعلان در سامانه ثبت شد.");
-      await load();
     } catch (cause) {
-      setMessage(cause instanceof Error ? cause.message : "ارسال هشدار انجام نشد.");
-    } finally { setBusy(false); }
+      setMessage(controller.signal.aborted?"درخواست هشدار بیش از حد طول کشید؛ دوباره تلاش کنید.":cause instanceof Error ? cause.message : "ارسال هشدار انجام نشد.");
+    } finally { window.clearTimeout(timer);setBusy(false); }
   }
   async function createDirectoryPerson() {
     if (await request("/api/users", "POST", { nationalId: newPerson.nationalId, firstName: newPerson.firstName, lastName: newPerson.lastName, title: newPerson.title, organizationUnit: newPerson.organizationUnit })) { setNewPerson({ nationalId: "", firstName: "", lastName: "", title: "", organizationUnit: "" }); await load(); }

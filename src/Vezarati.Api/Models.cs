@@ -1085,7 +1085,7 @@ public static class BaleMessageText
     }
 
 
-    public static string ForOverdueWarnings(string recipientName, IEnumerable<Resolution> items, string nationalId, string? recipientTitle = null)
+    public static string ForOverdueWarnings(string recipientName, IEnumerable<Resolution> items, string nationalId, string? recipientTitle = null, int? totalCount = null)
     {
         var resolutions = items.Take(8).ToList();
         var details = resolutions.Select(item =>
@@ -1096,7 +1096,7 @@ public static class BaleMessageText
                 + " | " + (item.IsConfidential ? "محرمانه" : Clip(item.Text, 150));
             return WithResolutionTag(detail, item.Number);
         });
-        var total = items.Count();
+        var total = totalCount ?? items.Count();
         var extra = total > resolutions.Count ? "\nو " + (total - resolutions.Count) + " مصوبهٔ دیگر." : "";
         return "⏰ یادآوری مهلت از دفتر وزارتی\n"
             + Greeting(recipientName, recipientTitle) + "\n"
