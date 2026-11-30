@@ -1171,3 +1171,21 @@
 .performance-send-control [role=alert] { color:#a8493b; }
 .performance-delivery-history { padding:12px; margin-block:12px; border:1px solid #dce8e1; border-radius:8px; background:white; }
 .performance-delivery-history>div { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:10px; border-bottom:1px solid #e6eeea; }
+
+.performance-outputs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}.performance-charts{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:18px 0}.performance-charts>div{border:1px solid #dae5df;border-radius:12px;padding:16px}.performance-chart-bar{display:grid;grid-template-columns:110px minmax(0,1fr) 35px;align-items:center;gap:10px;margin:12px 0}.performance-chart-bar progress{width:100%;accent-color:#358368}.performance-chart-bar b{text-align:left}@media(max-width:700px){.performance-charts{grid-template-columns:1fr}}
+@media print {
+ body.print-quick-status,body.print-quick-status #root,body.print-quick-status .shell,body.print-quick-status .main,body.print-quick-status .quick-status-report{display:block!important;width:100%!important;max-width:none!important;min-width:0!important;margin:0!important;padding:0!important;float:none!important;overflow:visible!important;position:static!important;transform:none!important}
+ body.print-quick-status .quick-status-print-sheet{width:100%!important;min-height:0!important;height:auto!important;display:block!important}
+ body.print-quick-status .quick-print-status-page{min-height:0!important;display:block!important;break-before:auto!important;page-break-before:auto!important;margin-top:5mm!important;padding:0!important}
+ body.print-quick-status .quick-print-status-page>footer{margin-top:4mm!important}
+ body.print-quick-status .quick-print-task-section{flex:none!important;overflow:visible!important;margin-top:3mm!important}
+ body.print-quick-status .quick-print-task-section td:nth-child(2),body.print-quick-status .quick-print-status-page>table td:nth-child(2){display:table-cell!important;-webkit-line-clamp:unset!important;overflow:visible!important}
+ body.print-quick-status table{width:100%!important}body.print-quick-status thead{display:table-header-group!important}
+ body>.performance-print{width:100%!important;margin:0!important;padding:0!important;max-width:none!important}.performance-print thead{display:table-header-group}
+}
+
+@media print {
+ @page quick-status {size:A4 portrait;margin:9mm}
+ body.print-quick-status{page:quick-status}
+ body.print-quick-status .shell,body.print-quick-status .main{zoom:1!important;min-height:0!important;height:auto!important}
+}

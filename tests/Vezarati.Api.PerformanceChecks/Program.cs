@@ -101,4 +101,29 @@ using(var sqlDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseSqlServer("Ser
     Check(joinedSql.Contains("[ResolutionEvents]")&&joinedSql.Contains("[ResolutionAttachments]"),"Fixture must include the full resolution collections");
     Check(!splitSql.Contains("[ResolutionEvents]")&&!splitSql.Contains("[ResolutionAttachments]"),"Full list query must not multiply events and attachments in its root SQL");
 }
-Console.WriteLine("PASS: score calculations, quality/scope protection, Bale enablement/mobile checks, recipient/scope/privacy, exactly one queue message, retry idempotency, delivery audit/status and provisional messaging.");
+var ownResult=Value(await PerformanceReport.Self(Context("کاربر","a"),db,"2026-01-01","2026-01-31"));
+Check(ownResult.GetProperty("card").GetProperty("nationalId").GetString()=="a"&&!ownResult.TryGetProperty("summary",out _),"Self scorecard must expose only authenticated user detail");
+Check(ownResult.GetProperty("items").EnumerateArray().All(row=>!row.GetProperty("canReview").GetBoolean()),"Self scorecard must be read only");
+Check((await PerformanceReport.Self(new DefaultHttpContext(),db,null,null)).GetType().Name=="ForbidHttpResult","Anonymous self scorecard exposed");
+var missingClaimContext=new DefaultHttpContext{User=new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role,"کاربر")],"test"))};
+Check((await PerformanceReport.Self(missingClaimContext,db,null,null)).GetType().Name=="UnauthorizedHttpResult","Self endpoint without identifier exposes all users");
+Check(ownResult.GetProperty("items").EnumerateArray().All(row=>row.GetProperty("resolutionId").GetInt32()!=8),"Personal scorecard exposes another user's minister directive");
+var scopedExport=Value(await PerformanceReport.Export(Context("ادمین دستورات ویژه وزیر"),db,"2026-01-01","2026-01-31",null,null,null,null,null,"json"));
+Check(scopedExport.GetProperty("items").EnumerateArray().All(card=>card.GetProperty("nationalId").GetString()!="a"),"Scoped admin export exposes unrelated council scorecards");
+var currentAdminCard=Value(await PerformanceReport.Get(Context(),db,"2026-01-01","2026-01-31",null,null,null,null,null,"a"));
+Check(ownResult.GetProperty("card").GetProperty("score").GetDouble()==currentAdminCard.GetProperty("card").GetProperty("score").GetDouble(),"Personal and admin score calculations differ");
+Check((await PerformanceReport.Export(Context("کاربر","a"),db,null,null,null,null,null,null,null,"json")).GetType().Name=="ForbidHttpResult","User can export everyone else's scorecards");
+var allScorecards=Value(await PerformanceReport.Export(Context(),db,"2026-01-01","2026-01-31",null,null,null,null,null,"json"));
+Check(allScorecards.GetProperty("items").GetArrayLength()==allScorecards.GetProperty("total").GetInt32()&&allScorecards.GetProperty("items").GetArrayLength()>50,"Export/print omitted other pages");
+Check(allScorecards.GetProperty("summary").GetProperty("scoreBands").EnumerateArray().Sum(band=>band.GetProperty("count").GetInt32())==allScorecards.GetProperty("total").GetInt32(),"Charts must cover all filtered users");
+var filteredScorecards=Value(await PerformanceReport.Export(Context(),db,"2026-01-01","2026-01-31",null,"کاربر اول",null,null,null,"json"));Check(filteredScorecards.GetProperty("total").GetInt32()==1,"Export ignores search filter");
+var spreadsheet=(Microsoft.AspNetCore.Http.HttpResults.FileContentHttpResult)await PerformanceReport.Export(Context(),db,"2026-01-01","2026-01-31",null,null,null,null,null,"xlsx");
+if(Environment.GetEnvironmentVariable("PERFORMANCE_TEST_XLSX") is {Length:>0} outputPath)File.WriteAllBytes(outputPath,spreadsheet.FileContents.ToArray());
+using(var archive=new System.IO.Compression.ZipArchive(new MemoryStream(spreadsheet.FileContents.ToArray())))
+{
+ Check(archive.GetEntry("[Content_Types].xml")!=null&&archive.GetEntry("xl/workbook.xml")!=null,"Invalid XLSX package");
+ using var sheetStream=archive.GetEntry("xl/worksheets/sheet1.xml")!.Open();var sheet=System.Xml.Linq.XDocument.Load(sheetStream);System.Xml.Linq.XNamespace xmlNs="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+ Check(sheet.Descendants(xmlNs+"row").Count()==allScorecards.GetProperty("total").GetInt32()+2,"XLSX rows lost");
+ Check(sheet.Descendants(xmlNs+"c").First().Attribute("t")?.Value=="inlineStr","Excel text cells must not be executable formulas");
+}
+Console.WriteLine("PASS: score calculations, quality/scope protection, Bale delivery, self-only scorecards, all-page XLSX/print exports and chart totals.");
