@@ -1,3 +1,4 @@
+import PushReminder from "./PushReminder";
 import MyPerformancePage from "./MyPerformancePage";
 import PeriodicPeriodPicker from "./PeriodicPeriodPicker";
 import { personalTaskStatus, orderUserTasks } from "./userTaskOrder";
@@ -288,7 +289,10 @@ export default function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushChecked, setPushChecked] = useState(false);
+  const [pushPermission,setPushPermission]=useState<NotificationPermission|"">("");
   const [pushBusy, setPushBusy] = useState(false);
+  const pushBusyRef=useRef(false);pushBusyRef.current=pushBusy;
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const isFullAdmin = authUser?.role === "ادمین";
   const adminScope = authUser?.role === "ادمین مصوبات شورای معاونین" ? "council" : authUser?.role === "ادمین استانی" ? "provincial" : (authUser?.role === "ادمین دستورات ویژه وزیر" || authUser?.role === "رابط استانی دستورات ویژه وزیر") ? "minister" : null;
@@ -864,17 +868,23 @@ export default function App() {
   useEffect(() => { const userId = authUser?.nationalId; if (!userId) return; let saved: string | null = null; try { saved = localStorage.getItem(`vezarati.theme:${userId}`); } catch { /* local storage is optional */ } setTheme(saved === "blue" || saved === "violet" || saved === "dark" ? saved : "light"); setThemeLoadedFor(userId); }, [authUser?.nationalId]);
   useEffect(() => { const userId = authUser?.nationalId; if (!userId || themeLoadedFor !== userId) return; document.documentElement.dataset.theme = theme; try { localStorage.setItem(`vezarati.theme:${userId}`, theme); } catch { /* local storage is optional */ } }, [authUser?.nationalId, theme, themeLoadedFor]);
   useEffect(() => {
-    if (!authUser || !("serviceWorker" in navigator) || !("PushManager" in window)) { setPushEnabled(false); return; }
-    let active = true;
-    void navigator.serviceWorker.getRegistration("/").then(async registration => {
-      const subscription = await registration?.pushManager.getSubscription();
-      if (!active) return;
-      setPushEnabled(!!subscription);
-      if (subscription) {
-        await fetchApi("/api/push/subscriptions", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(subscription) });
-      }
-    }).catch(() => { if (active) setPushEnabled(false); });
-    return () => { active = false; };
+    setPushChecked(false);setPushEnabled(false);
+    if(!authUser)return;
+    let active=true;let checking=false;
+    async function check(){
+      if(checking||pushBusyRef.current)return;checking=true;
+      setPushPermission("Notification" in window?Notification.permission:"");
+      try{
+        if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window)||Notification.permission!=="granted") {if(active)setPushEnabled(false);return;}
+        const registration=await navigator.serviceWorker.getRegistration("/");
+        const subscription=await registration?.pushManager.getSubscription();
+        if(!subscription){if(active)setPushEnabled(false);return;}
+        const response=await fetchApi("/api/push/subscriptions",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify(subscription)});
+        if(active&&!pushBusyRef.current)setPushEnabled(response.ok);
+      }catch{if(active)setPushEnabled(false);}finally{checking=false;if(active)setPushChecked(true);}
+    }
+    void check();window.addEventListener("focus",check);
+    return()=>{active=false;window.removeEventListener("focus",check);};
   }, [authUser?.nationalId]);
   useEffect(() => {
     if (!isFullAdmin || tab !== "reports" || reportMainTab !== "bale") return;
@@ -1324,6 +1334,7 @@ export default function App() {
         return;
       }
       const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+      setPushPermission(permission);
       if (permission !== "granted") throw new Error("مجوز اعلان مرورگر داده نشد.");
       const keyResponse = await fetchApi("/api/push/public-key", { credentials: "include" });
       const keyResult = await keyResponse.json();
@@ -2255,6 +2266,7 @@ export default function App() {
         </div>
       </div>
       <header className="top"><div><div className="eyebrow">پیگیری مصوبات</div><h1>{tab === "my-performance" ? "کارنامه من" : tab === "wall" ? "پیگیری" : tab === "execution-calendar" ? "تقویم اجرایی" : tab === "assistant" ? "دستیار وظایف" : tab === "resolutions" ? "مصوبات شورای معاونین" : tab === "special-followups" ? "دستورات وزیر" : tab === "provincial-trips" ? "سفرهای استانی وزیر" : tab === "groups" ? "کاربران و گروه‌ها" : tab === "sessions" ? "مدیریت جلسات و حضور و غیاب" : tab === "archive" ? "بایگانی مصوبات" : tab === "notifications" ? "اعلان‌های من" : "گزارش‌های اجرایی"}</h1><p>مصوبات، مسئولیت‌ها و روند اجرای اقدامات</p></div><div className="top-actions"><label className="theme-picker"><Palette size={15}/><span>تم</span><select aria-label="انتخاب تم سامانه" value={theme} onChange={event=>setTheme(event.target.value as "light" | "blue" | "violet" | "dark")}><option value="light">روشن</option><option value="blue">آبی</option><option value="violet">بنفش</option><option value="dark">تیره</option></select></label><div className="font-size-control" aria-label="اندازه نوشته‌ها"><button type="button" className="secondary" aria-label="کوچک کردن نوشته‌ها" disabled={fontScale<=14} onClick={()=>setFontScale(size=>Math.max(14,size-1))}>A−</button><button type="button" className="secondary" aria-label="بزرگ کردن نوشته‌ها" disabled={fontScale>=20} onClick={()=>setFontScale(size=>Math.min(20,size+1))}>A+</button></div><span className="today"><CalendarDays size={16} />{formatDate(today(), gregorianToJalali(today()).replace(/\./g, "/"))}</span>{isAdmin && tab === "special-followups" && <button className="primary" onClick={() => openCreateResolution(undefined,true,"minister")}><Plus size={17}/>ثبت دستور وزیر</button>}{isAdmin && (tab === "wall" || tab === "resolutions") && <button className="primary" onClick={() => openCreateResolution()}><Plus size={17} />افزودن مصوبه شورای معاونین</button>}</div></header>
+      <PushReminder key={authUser.nationalId} checked={pushChecked} permission={pushPermission} enabled={pushEnabled} busy={pushBusy} onEnable={()=>void toggleBrowserPush()}/>
       {tab === "my-performance" && <MyPerformancePage api={fetchApi} formatDate={formatDate} formatDateTime={formatDateTime}/>}
       {tab === "assistant" && <section className="panel assistant-chat-panel">
         <div className="assistant-chat-heading"><span className="assistant-chat-icon"><MessageCircle size={20}/></span><div><h2>دستیار پیگیری وظایف</h2><p>پرسش دربارهٔ مصوبه‌ها، سررسیدها و وضعیت پیگیری‌های در دسترس شما</p></div></div>

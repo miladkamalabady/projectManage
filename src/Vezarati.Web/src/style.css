@@ -1189,3 +1189,5 @@
  body.print-quick-status{page:quick-status}
  body.print-quick-status .shell,body.print-quick-status .main{zoom:1!important;min-height:0!important;height:auto!important}
 }
+
+.push-login-reminder{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:12px 0;padding:16px 18px;border:1px solid #e8cf91;border-right:4px solid #d59b28;border-radius:12px;background:#fff9e9;color:#694e1c}.push-login-reminder p{margin:6px 0 0;line-height:1.9;font-size:12px}.push-login-reminder>div:last-child{display:flex;gap:8px;flex-shrink:0}@media(max-width:700px){.push-login-reminder{align-items:stretch;flex-direction:column}}@media print{.push-login-reminder{display:none!important}}
