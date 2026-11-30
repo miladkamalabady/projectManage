@@ -52,7 +52,8 @@ app.Use(async (context, next) =>
     if (context.Request.Path.StartsWithSegments("/api"))
     {
         var path = context.Request.Path.Value ?? "";
-        var isSso = path.Equals("/api/auth/sso", StringComparison.OrdinalIgnoreCase);
+        var isSso = path.Equals("/api/auth/sso", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/auth/sso/callback", StringComparison.OrdinalIgnoreCase);
         var isMe = path.Equals("/api/auth/me", StringComparison.OrdinalIgnoreCase);
         var isLogout = path.Equals("/api/auth/logout", StringComparison.OrdinalIgnoreCase);
         var isScheduledOverdueJob = path.Equals("/api/jobs/daily-overdue-bale", StringComparison.OrdinalIgnoreCase) && HttpMethods.IsPost(context.Request.Method);
@@ -507,8 +508,16 @@ app.MapPost("/api/admin/database/backups/restore", async (RestoreBackupRequest r
     }
 });
 
-app.MapPost("/api/auth/sso", async (SsoLoginRequest request, HttpContext context, AppDb db, IHttpClientFactory clients, IConfiguration configuration, ILogger<Program> logger) =>
+// Keep the existing SPA login while allowing the SSO provider to return directly to the API.
+app.MapPost("/api/auth/sso", SsoLogin);
+app.MapGet("/api/auth/sso/callback", (HttpContext context, AppDb db, IHttpClientFactory clients, IConfiguration configuration, ILogger<Program> logger) =>
+    SsoLogin(new SsoLoginRequest(context.Request.Query["code"].ToString()), context, db, clients, configuration, logger));
+
+async Task<IResult> SsoLogin(SsoLoginRequest request, HttpContext context, AppDb db, IHttpClientFactory clients, IConfiguration configuration, ILogger<Program> logger)
 {
+    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers.Pragma = "no-cache";
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
     var code = request.Code?.Trim();
     if (string.IsNullOrWhiteSpace(code) || code.Length > 4096) return Results.BadRequest(new { error = "کد ورود نامعتبر است." });
     var authorization = configuration["SSO:Authorization"];
@@ -626,7 +635,9 @@ app.MapPost("/api/auth/sso", async (SsoLoginRequest request, HttpContext context
         };
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal, new AuthenticationProperties { IsPersistent = true, ExpiresUtc = DateTimeOffset.UtcNow.AddHours(8) });
-        return Results.NoContent();
+        return HttpMethods.IsGet(context.Request.Method)
+            ? Results.Redirect("/", permanent: true)
+            : Results.NoContent();
     }
     catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { return Results.NoContent(); }
     catch (OperationCanceledException exception)
@@ -649,7 +660,7 @@ app.MapPost("/api/auth/sso", async (SsoLoginRequest request, HttpContext context
         logger.LogError(exception, "Internal SSO login failure while saving the user or creating the session.");
         return Results.Problem("خطای داخلی هنگام ثبت کاربر یا ساخت نشست رخ داد؛ لاگ API را بررسی کنید.", statusCode: StatusCodes.Status500InternalServerError);
     }
-});
+}
 
 app.MapGet("/api/auth/me", async (HttpContext context, AppDb db) =>
 {
