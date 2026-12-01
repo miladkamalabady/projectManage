@@ -984,7 +984,7 @@ app.MapGet("/api/resolutions", async (HttpContext context, AppDb db, string? vie
         return Results.Ok(index.Select(item => {
             var metadata = Resolution.FromStoredNotes(item.Notes);
             return new {
-                item.Id, item.Number, Text = loadText ? item.Text : "", Notes = loadText ? metadata.Notes : "", HasLoadedText = loadText, TopicKey = ResolutionReportTopics.Classify(item.Number + " " + item.Text + " " + metadata.Notes), metadata.Province, metadata.MinisterCategory, metadata.Priority,
+                item.Id, item.Number, Text = loadText ? item.Text : "", Notes = loadText ? metadata.Notes : "", HasLoadedText = loadText, TopicKey = ResolutionReportTopics.Classify(item.Number + " " + item.Text + " " + metadata.Notes), metadata.Province, metadata.MinisterCategory, metadata.Priority, metadata.Subject,
                 item.Status, item.MeetingId, item.MeetingTitle, item.MeetingDate, item.MeetingDateJalali,
                 item.StartDate, item.StartDateJalali, item.DueDate, item.DueDateJalali, item.GroupId, item.PublishToAll,
                 item.RequiresReportAttachment, item.IsForInformation, item.IsConfidential, item.IsSpecialTracking, item.SpecialTrackingType,
@@ -1021,11 +1021,13 @@ app.MapGet("/api/resolutions", async (HttpContext context, AppDb db, string? vie
     return Results.Ok(mine);
 });
 ProvincialTrips.Map(app);
+ResolutionSubjects.Map(app);
 
 app.MapPost("/api/resolutions", async (ResolutionCreate request, AppDb db, HttpContext http) =>
 {
     if (request.IsSpecialTracking && ResolutionTracking.NormalizeType(request.SpecialTrackingType) == "provincial" && !string.IsNullOrWhiteSpace(request.Province) && !ProvincialTrips.IsProvince(request.Province)) return Results.BadRequest(new { error = "استان معتبر نیست." });
     if (request.Priority is not (null or "آنی" or "فوری" or "عادی")) return Results.BadRequest(new { error = "اولویت معتبر نیست." });
+    if (!await ResolutionSubjects.IsAllowed(db, request.Subject, null, http.RequestAborted)) return Results.BadRequest(new { error = "موضوع را از فهرست موضوعات تعریف‌شده انتخاب کنید." });
     var prepared = await ProvincialTrips.PrepareResolution(db, request, null);
     if (prepared.Error is not null) return Results.BadRequest(new { error = prepared.Error });
     request = prepared.Request;
@@ -1051,6 +1053,7 @@ app.MapPost("/api/resolutions", async (ResolutionCreate request, AppDb db, HttpC
     var requestedPeople = request.People.Distinct().Where(personId => request.ProvincialTripId.HasValue || !coveredPeople.Contains(personId)).ToList();
 
     var record = new Resolution { RequiresReportAttachment = request.RequiresReportAttachment, IsForInformation = request.IsForInformation && request.IsSpecialTracking && ResolutionTracking.NormalizeType(request.SpecialTrackingType) == "minister", PublishToAll = request.PublishToAll, StartDate = request.StartDate, StartDateJalali = request.StartDate is null ? "" : (request.StartDateJalali ?? JalaliDate.FromGregorian(request.StartDate.GetValueOrDefault())), DueDate = request.DueDate, DueDateJalali = request.DueDate is null ? "" : (request.DueDateJalali ?? JalaliDate.FromGregorian(request.DueDate.GetValueOrDefault())), RequiresPeriodicReport = request.RequiresPeriodicReport, ReportFrequency = request.RequiresPeriodicReport ? request.ReportFrequency ?? "" : "", CancellationReason = request.CancellationReason?.Trim() ?? "", MeetingDate = request.MeetingDate, MeetingDateJalali = string.IsNullOrWhiteSpace(request.MeetingDateJalali) ? JalaliDate.FromGregorian(request.MeetingDate) : request.MeetingDateJalali, Number = request.Number.Trim(), Text = request.Text.Trim(), Notes = request.Notes?.Trim() ?? "", IsConfidential = request.IsConfidential, IsSpecialTracking = request.IsSpecialTracking, SpecialTrackingType = request.IsSpecialTracking ? ResolutionTracking.NormalizeType(request.SpecialTrackingType) : "minister", Province = request.IsSpecialTracking && ResolutionTracking.NormalizeType(request.SpecialTrackingType) == "provincial" ? request.Province?.Trim() ?? "" : "", MinisterCategory = request.IsSpecialTracking && ResolutionTracking.NormalizeType(request.SpecialTrackingType) == "minister" ? request.MinisterCategory?.Trim() ?? "" : "", Status = ResolutionStatusUpdater.TimeBasedResolutionStatus(request.MeetingDate, request.StartDate.GetValueOrDefault(), request.DueDate, DateOnly.FromDateTime(DateTime.Today)), GroupId = request.GroupId, MeetingId = request.IsSpecialTracking ? null : request.MeetingId, CreatedAt = DateTimeOffset.UtcNow, CreatedBy = http.User.Identity?.Name ?? "کاربر" };
+    record.Subject = request.Subject?.Trim() ?? "";
     record.Priority = request.Priority ?? "عادی";
     record.ProvincialTripId = request.ProvincialTripId;
     record.IsCommitteeDraft = request.IsCommitteeDraft;
@@ -1089,6 +1092,7 @@ app.MapPut("/api/resolutions/{id:int}", async (int id, ResolutionCreate request,
     if (record is null) return Results.NotFound();
     if (request.IsSpecialTracking && ResolutionTracking.NormalizeType(request.SpecialTrackingType) == "provincial" && !string.IsNullOrWhiteSpace(request.Province) && !ProvincialTrips.IsProvince(request.Province)) return Results.BadRequest(new { error = "استان معتبر نیست." });
     if (request.Priority is not (null or "آنی" or "فوری" or "عادی")) return Results.BadRequest(new { error = "اولویت معتبر نیست." });
+    if (!await ResolutionSubjects.IsAllowed(db, request.Subject, record.Subject)) return Results.BadRequest(new { error = "موضوع را از فهرست موضوعات تعریف‌شده انتخاب کنید." });
     var prepared = await ProvincialTrips.PrepareResolution(db, request, record);
     if (prepared.Error is not null) return Results.BadRequest(new { error = prepared.Error });
     request = prepared.Request;
@@ -1130,6 +1134,7 @@ app.MapPut("/api/resolutions/{id:int}", async (int id, ResolutionCreate request,
     record.RequiresReportAttachment = request.RequiresReportAttachment;
     record.PublishToAll = request.PublishToAll;
     record.MeetingDateJalali = string.IsNullOrWhiteSpace(request.MeetingDateJalali) ? JalaliDate.FromGregorian(request.MeetingDate) : request.MeetingDateJalali;
+    record.Subject = request.Subject?.Trim() ?? "";
     record.Priority = request.Priority ?? record.Priority;
     record.Number = request.Number.Trim(); record.Text = request.Text.Trim(); record.Notes = request.Notes?.Trim() ?? ""; record.IsConfidential = request.IsConfidential;
     if (scheduleChanged)
@@ -2388,7 +2393,7 @@ static string NormalizeStatusEventText(ResolutionEvent entry, IReadOnlyDictionar
 app.MapFallbackToFile("index.html");
 app.Run();
 
-record ResolutionCreate(DateOnly MeetingDate, string? MeetingDateJalali, string Number, string Text, string? Notes, string Status, int? GroupId, List<int>? GroupIds, List<string> People, bool PublishToAll, DateOnly? DueDate, string? DueDateJalali, DateOnly? StartDate, string? StartDateJalali, bool RequiresPeriodicReport, string? ReportFrequency, string? CancellationReason, int? MeetingId, bool IsConfidential, bool IsSpecialTracking = false, string? SpecialTrackingType = null, string? Province = null, string? MinisterCategory = null, int? ProvincialTripId = null, bool IsCommitteeDraft = false, string? Priority = null, bool IsForInformation = false, bool RequiresReportAttachment = false);
+record ResolutionCreate(DateOnly MeetingDate, string? MeetingDateJalali, string Number, string Text, string? Notes, string Status, int? GroupId, List<int>? GroupIds, List<string> People, bool PublishToAll, DateOnly? DueDate, string? DueDateJalali, DateOnly? StartDate, string? StartDateJalali, bool RequiresPeriodicReport, string? ReportFrequency, string? CancellationReason, int? MeetingId, bool IsConfidential, bool IsSpecialTracking = false, string? SpecialTrackingType = null, string? Province = null, string? MinisterCategory = null, int? ProvincialTripId = null, bool IsCommitteeDraft = false, string? Priority = null, bool IsForInformation = false, bool RequiresReportAttachment = false, string? Subject = null);
 record MinisterDirectiveCategoriesRequest(List<string> Categories);
 record MeetingAttendeeRequest(string NationalId, bool IsPresent, string? AbsenceReason);
 record MeetingRequest(DateOnly Date, string? DateJalali, string Title, string? GuestText, List<MeetingAttendeeRequest>? Attendees);

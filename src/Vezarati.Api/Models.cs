@@ -29,6 +29,7 @@ public sealed class Resolution
     public string Number { get; set; } = "";
     public string Text { get; set; } = "";
     public static Resolution FromStoredNotes(string? notes) => new() { _notes = notes ?? "" };
+    private const string SubjectMarker = "\u001Fsubject:";
     private const string PriorityMarker = "\u001Fpriority:";
     private const string ProvinceMarker = "\u001Fprovince:";
     private const string MinisterCategoryMarker = "\u001Fminister-category:";
@@ -40,28 +41,34 @@ public sealed class Resolution
             var provinceIndex = _notes.LastIndexOf(ProvinceMarker, StringComparison.Ordinal);
             var categoryIndex = _notes.LastIndexOf(MinisterCategoryMarker, StringComparison.Ordinal);
             var priorityIndex = _notes.LastIndexOf(PriorityMarker, StringComparison.Ordinal);
-            var markerIndex = new[] { provinceIndex, categoryIndex, priorityIndex }.Where(index => index >= 0).DefaultIfEmpty(-1).Min();
+            var markerIndex = new[] { provinceIndex, categoryIndex, priorityIndex, _notes.LastIndexOf(SubjectMarker, StringComparison.Ordinal) }.Where(index => index >= 0).DefaultIfEmpty(-1).Min();
             return markerIndex < 0 ? _notes : _notes[..markerIndex].TrimEnd('\r', '\n');
         }
-        set => _notes = ComposeNotes(value, ReadMarker(_notes, ProvinceMarker), ReadMarker(_notes, MinisterCategoryMarker), ReadMarker(_notes, PriorityMarker));
+        set => _notes = ComposeNotes(value, ReadMarker(_notes, ProvinceMarker), ReadMarker(_notes, MinisterCategoryMarker), ReadMarker(_notes, PriorityMarker), Subject);
     }
     [NotMapped]
     public string Province
     {
         get => ReadMarker(_notes, ProvinceMarker);
-        set => _notes = ComposeNotes(Notes, value, MinisterCategory, ReadMarker(_notes, PriorityMarker));
+        set => _notes = ComposeNotes(Notes, value, MinisterCategory, ReadMarker(_notes, PriorityMarker), Subject);
     }
     [NotMapped]
     public string MinisterCategory
     {
         get => ReadMarker(_notes, MinisterCategoryMarker);
-        set => _notes = ComposeNotes(Notes, Province, value, ReadMarker(_notes, PriorityMarker));
+        set => _notes = ComposeNotes(Notes, Province, value, ReadMarker(_notes, PriorityMarker), Subject);
     }
     [NotMapped]
     public string Priority
     {
         get => ReadMarker(_notes, PriorityMarker) is "آنی" or "فوری" ? ReadMarker(_notes, PriorityMarker) : "عادی";
-        set => _notes = ComposeNotes(Notes, Province, MinisterCategory, value);
+        set => _notes = ComposeNotes(Notes, Province, MinisterCategory, value, Subject);
+    }
+    [NotMapped]
+    public string Subject
+    {
+        get => ReadMarker(_notes, SubjectMarker);
+        set => _notes = ComposeNotes(Notes, Province, MinisterCategory, ReadMarker(_notes, PriorityMarker), value);
     }
     private static string ReadMarker(string? rawNotes, string marker)
     {
@@ -73,10 +80,10 @@ public sealed class Resolution
         var value = nextMarker < 0 ? rawNotes[valueStart..] : rawNotes[valueStart..nextMarker];
         return Uri.UnescapeDataString(value.TrimEnd('\r', '\n'));
     }
-    private static string ComposeNotes(string? notes, string? province, string? ministerCategory, string? priority)
+    private static string ComposeNotes(string? notes, string? province, string? ministerCategory, string? priority, string? subject)
     {
         var cleanNotes = notes ?? "";
-        foreach (var marker in new[] { ProvinceMarker, MinisterCategoryMarker, PriorityMarker })
+        foreach (var marker in new[] { ProvinceMarker, MinisterCategoryMarker, PriorityMarker, SubjectMarker })
         {
             var markerIndex = cleanNotes.LastIndexOf(marker, StringComparison.Ordinal);
             if (markerIndex >= 0) cleanNotes = cleanNotes[..markerIndex].TrimEnd('\r', '\n');
@@ -84,6 +91,7 @@ public sealed class Resolution
         var metadata = new List<string>();
         if (!string.IsNullOrWhiteSpace(province)) metadata.Add(ProvinceMarker + Uri.EscapeDataString(province.Trim()));
         if (!string.IsNullOrWhiteSpace(ministerCategory)) metadata.Add(MinisterCategoryMarker + Uri.EscapeDataString(ministerCategory.Trim()));
+        if (!string.IsNullOrWhiteSpace(subject)) metadata.Add(SubjectMarker + Uri.EscapeDataString(subject.Trim()));
         if (priority is "آنی" or "فوری") metadata.Add(PriorityMarker + Uri.EscapeDataString(priority));
         return metadata.Count == 0 ? cleanNotes : (cleanNotes.Length == 0 ? "" : cleanNotes + "\n") + string.Join("\n", metadata);
     }

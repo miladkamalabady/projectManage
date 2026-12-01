@@ -240,5 +240,22 @@ using(var notificationDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMem
  Check(await notificationDb.Notifications.CountAsync()==1&&await notificationDb.BaleMessageQueue.CountAsync()==0&&await notificationDb.BrowserPushQueue.CountAsync()==1,"Periodic submission should preserve in-app/browser notification without Bale");
  notificationDb.Notifications.Add(new UserNotification{NationalId="admin",Type="event",Text="رویداد",DateKey="event-test"});await notificationDb.SaveChangesAsync();Check(await notificationDb.BaleMessageQueue.CountAsync()==1,"Other Bale notifications were suppressed");
 }
+using(var subjectDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options,NullLogger<AppDb>.Instance))
+{
+ Check((await ResolutionSubjects.Save(new(["منابع انسانی"]),Context("کاربر","ordinary"),subjectDb)).GetType().Name=="ForbidHttpResult","Non-admin changed resolution subjects");
+ Check((await ResolutionSubjects.Read(Context("کاربر","ordinary"),subjectDb)).GetType().Name=="ForbidHttpResult","Non-admin read subject management");
+ Check((await ResolutionSubjects.Save(new(["کیفیت","كيفيت"]),Context(),subjectDb)).GetType().Name.StartsWith("BadRequest"),"Equivalent Persian subject duplicates accepted");
+ Check((await ResolutionSubjects.Save(new([new string('x',121)]),Context(),subjectDb)).GetType().Name.StartsWith("BadRequest"),"Overlong subject accepted");
+ await ResolutionSubjects.Save(new(["منابع انسانی","برنامه‌ریزی"]),Context(),subjectDb);
+ Check(await ResolutionSubjects.IsAllowed(subjectDb,null,null)&&await ResolutionSubjects.IsAllowed(subjectDb,"",null),"Subject became mandatory");
+ Check(await ResolutionSubjects.IsAllowed(subjectDb,"منابع انسانی",null)&&!await ResolutionSubjects.IsAllowed(subjectDb,"تعریف نشده",null),"Unconfigured subject accepted");
+ var subjectWork=new Resolution{Id=1,SourceKey="subject-test",Number="1",Notes="یادداشت اصلی",Province="فارس",MinisterCategory="سایر",Priority="فوری",Subject="منابع انسانی"};subjectDb.Resolutions.Add(subjectWork);await subjectDb.SaveChangesAsync();subjectDb.ChangeTracker.Clear();
+ var raw=await subjectDb.Resolutions.Select(item=>item.Notes).SingleAsync();var parsed=Resolution.FromStoredNotes(raw);
+ Check(parsed.Subject=="منابع انسانی"&&parsed.Notes=="یادداشت اصلی"&&parsed.Priority=="فوری"&&parsed.Province=="فارس"&&parsed.MinisterCategory=="سایر","Subject metadata broke roundtrip or other metadata");
+ subjectWork=await subjectDb.Resolutions.SingleAsync();subjectWork.Notes="یادداشت ویرایش شده";subjectWork.Priority="آنی";await subjectDb.SaveChangesAsync();subjectDb.ChangeTracker.Clear();subjectWork=await subjectDb.Resolutions.SingleAsync();Check(subjectWork.Subject=="منابع انسانی"&&subjectWork.Notes=="یادداشت ویرایش شده","Editing notes erased subject");
+ await ResolutionSubjects.Save(new(["برنامه‌ریزی"]),Context(),subjectDb);Check(subjectWork.Subject=="منابع انسانی"&&await ResolutionSubjects.IsAllowed(subjectDb,"منابع انسانی",subjectWork.Subject)&&!await ResolutionSubjects.IsAllowed(subjectDb,"منابع انسانی",null),"Retiring subject altered history or allowed new use");
+ subjectWork.Subject="";await subjectDb.SaveChangesAsync();subjectDb.ChangeTracker.Clear();subjectWork=await subjectDb.Resolutions.SingleAsync();Check(subjectWork.Subject==""&&subjectWork.Priority=="آنی"&&subjectWork.Province=="فارس","Clearing optional subject damaged metadata");
+ Check((await AdminAccess.CanRequest(new DefaultHttpContext{Request={Path="/api/settings/resolution-subjects",Method="GET"},User=Context(AdminAccess.Council).User},subjectDb)),"Scoped admin cannot load subjects");
+}
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale delivery, self-only scorecards, all-page XLSX/print exports and chart totals.");
 

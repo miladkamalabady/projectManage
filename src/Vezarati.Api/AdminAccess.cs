@@ -41,6 +41,7 @@ static class AdminAccess
         if (read && context.Request.Path.StartsWithSegments("/api/dashboard/status")) return scope == "council";
         if (read && (path == "/api/dashboard/tasks" || path == "/api/dashboard/task-reports")) return scope == "council";
         if (path.StartsWith("/api/provincial-trips") || path.StartsWith("/api/provincial-poles")) return scope == "provincial";
+        if (path == "/api/settings/resolution-subjects") return read || HttpMethods.IsPut(context.Request.Method);
         if (path == "/api/settings/minister-directive-categories") return scope == "minister" || (scope == "minister-liaison" && read);
         if (path == "/api/resolutions" && HttpMethods.IsPost(context.Request.Method))
             return await MatchesBody(context, scope, db);
@@ -98,3 +99,4 @@ static class AdminAccess
         finally { context.Request.Body.Position = 0; }
     }
 }
+
