@@ -24,7 +24,7 @@ static class PerformanceDelivery
         if(card.Score.HasValue)
             text+="\nمیزان پاسخ‌دهی: "+Number(card.Coverage)+"٪\nارسال به‌موقع: "+Number(card.OnTimePercent)+"٪\nمیانگین تأخیر: "+Number(card.AverageDelay)+" روز\nامتیاز: "+Number(card.Score)+" از ۱۰۰";
         else text+="\nامتیاز با معیارهای انتخاب‌شده قابل محاسبه نیست.";
-        if(card.Score.HasValue)text+="\nوضعیت: محاسبه شده بر اساس ارزیابی‌های ثبت‌شده و پیش‌فرض قابل قبول";
+        if(card.Score.HasValue)text+="\nوضعیت: "+PerformancePolicy.StatusLabel(card.Score)+"؛ بر اساس ارزیابی‌های ثبت‌شده و پیش‌فرض قابل قبول";
         if(card.QualityAverage.HasValue)text+="\nمیانگین کیفیت: "+Number(card.QualityAverage)+" از ۱۰۰";
         if(card.DelegatedReports>0)text+="\nگزارش‌های نمایندگی: "+card.DelegatedReports+" (جدا از امتیاز تکمیل)";
         return text+"\nمبنای محاسبه، ارجاع‌ها و وضعیت فعلی سامانه است. برای توضیحات ارزیابی با دفتر وزارتی تماس بگیرید.";
@@ -94,4 +94,5 @@ static class PerformanceDelivery
         return recent.Select(audit=>new{audit.SenderName,audit.QueuedAt,audit.Scope,audit.From,audit.To,audit.MeetingFrom,audit.MeetingTo,audit.Cohort,audit.Metrics,status=queues.GetValueOrDefault(audit.QueueId)?.Status??"unknown",sentAtUnixMs=queues.GetValueOrDefault(audit.QueueId)?.SentAtUnixMs}).ToList();
     }
 }
+
 

@@ -263,14 +263,14 @@ using(var subjectDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDa
  subjectWork.Subject="";await subjectDb.SaveChangesAsync();subjectDb.ChangeTracker.Clear();subjectWork=await subjectDb.Resolutions.SingleAsync();Check(subjectWork.Subject==""&&subjectWork.Priority=="آنی"&&subjectWork.Province=="فارس","Clearing optional subject damaged metadata");
  Check((await AdminAccess.CanRequest(new DefaultHttpContext{Request={Path="/api/settings/resolution-subjects",Method="GET"},User=Context(AdminAccess.Council).User},subjectDb)),"Scoped admin cannot load subjects");
 }
-var onboarding=PerformancePolicy.ForDate(new(2026,12,2));
-Check(onboarding.Onboarding&&onboarding.TimeWeight==0&&onboarding.ResponseWeight==60&&onboarding.QualityWeight==40,"Wrong onboarding weights");
-Check(PerformancePolicy.ForDate(new(2027,2,1)).Onboarding&&!PerformancePolicy.ForDate(new(2027,2,2)).Onboarding&&!PerformancePolicy.ForDate(new(2026,12,1)).Onboarding,"Onboarding date boundary or period restart");
-var gentle=PerformanceReport.Evaluate(snapshot,snapshot.People["a"],policy:onboarding);
-Check(gentle.Score>PerformanceReport.Evaluate(snapshot,snapshot.People["a"]).Score&&!gentle.ScoreParts.Any(part=>part.Key=="time"),"Onboarding still penalizes late reports");
-Check(Math.Abs(gentle.ScoreParts.Sum(part=>part.Weight)-100)<0.2&&Math.Abs(gentle.ScoreParts.Sum(part=>part.Points)-gentle.Score!.Value)<0.11,"Score breakdown disagrees with score");
+var restored=PerformancePolicy.Current;
+Check(restored.Mode=="standard"&&restored.ResponseWeight==35&&restored.TimeWeight==30&&restored.QualityWeight==25,"Previous scoring weights were not restored");
+var regular=PerformanceReport.Evaluate(snapshot,snapshot.People["a"],policy:restored);
+Check(regular.Score==PerformanceReport.Evaluate(snapshot,snapshot.People["a"]).Score&&regular.ScoreParts.Any(part=>part.Key=="time"&&part.Weight>0),"Time criterion was not restored");
+Check(Math.Abs(regular.ScoreParts.Sum(part=>part.Weight)-100)<0.2&&Math.Abs(regular.ScoreParts.Sum(part=>part.Points)-regular.Score!.Value)<0.11,"Score breakdown disagrees with score");
+Check(PerformancePolicy.StatusLabel(85)=="عملکرد مطلوب"&&PerformancePolicy.StatusLabel(60)=="رو به پیشرفت"&&PerformancePolicy.StatusLabel(0)=="نیازمند همراهی"&&PerformancePolicy.StatusLabel(null)=="قابل محاسبه نیست","Gentle score labels incorrect");
 var noResponseSnapshot=new PerformanceReport.Snapshot(snapshot.People,snapshot.Works,snapshot.Recipients,[],[],snapshot.From,snapshot.To,snapshot.Members,snapshot.Groups);
-Check(PerformanceReport.Evaluate(noResponseSnapshot,snapshot.People["a"],policy:onboarding).Score==0,"Onboarding invents points without a response");
+Check(PerformanceReport.Evaluate(noResponseSnapshot,snapshot.People["a"],policy:restored).Score==0,"Scoring invents points without a response");
 using(var trendDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options,NullLogger<AppDb>.Instance))
 {
  trendDb.Users.AddRange(new AppUser{NationalId="a",DisplayName="الف"},new AppUser{NationalId="other",DisplayName="دیگری"});
@@ -289,6 +289,7 @@ using(var trendDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryData
  Check(pendingDetail.GetProperty("card").GetProperty("remainingTasks").GetInt32()==1,"Pending task count missing");
 }
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale delivery, self-only scorecards, all-page XLSX/print exports and chart totals.");
+
 
 
 
