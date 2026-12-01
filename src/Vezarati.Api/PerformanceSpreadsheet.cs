@@ -3,12 +3,12 @@ using System.Xml.Linq;
 using System.Globalization;
 internal static class PerformanceSpreadsheet
 {
- public static byte[] Create(IEnumerable<PerformanceReport.Card> cards,DateOnly from,DateOnly to)
+ public static byte[] Create(IEnumerable<PerformanceReport.Card> cards,DateOnly from,DateOnly to,DateOnly? meetingFrom=null,DateOnly? meetingTo=null)
  {
   XNamespace ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
   XElement Text(string value)=>new(ns+"c",new XAttribute("t","inlineStr"),new XElement(ns+"is",new XElement(ns+"t",value)));
   XElement Num(double? value)=>value.HasValue?new(ns+"c",new XElement(ns+"v",value.Value.ToString(CultureInfo.InvariantCulture))):Text("—");
-  var rows=new List<XElement>{new(ns+"row",Text("کارنامه عملکرد"),Text(from.ToString("yyyy-MM-dd")),Text(to.ToString("yyyy-MM-dd"))),new(ns+"row",new[]{"کد ملی","نام","سمت","واحد","مصوبات","موارد محاسبه","ارسال دوره‌ای","نهایی","پوشش درصد","به‌موقع درصد","تأخیر روز","کیفیت","امتیاز","وضعیت"}.Select(Text))};
+  var rows=new List<XElement>{new(ns+"row",Text("کارنامه عملکرد"),Text(from.ToString("yyyy-MM-dd")),Text(to.ToString("yyyy-MM-dd")),Text("از تاریخ جلسه"),Text(meetingFrom?.ToString("yyyy-MM-dd")??"همه"),Text("تا تاریخ جلسه"),Text(meetingTo?.ToString("yyyy-MM-dd")??"همه")),new(ns+"row",new[]{"کد ملی","نام","سمت","واحد","مصوبات","موارد محاسبه","ارسال دوره‌ای","نهایی","پوشش درصد","به‌موقع درصد","تأخیر روز","کیفیت","امتیاز","وضعیت"}.Select(Text))};
   rows.AddRange(cards.Select(c=>new XElement(ns+"row",Text(c.NationalId),Text(c.DisplayName),Text(c.Title),Text(c.Unit),Num(c.TaskCount),Num(c.Obligations),Num(c.PeriodicReports),Num(c.FinalReports),Num(c.Coverage),Num(c.OnTimePercent),Num(c.AverageDelay),Num(c.QualityAverage),Num(c.Score),Text(c.Score.HasValue?"محاسبه شده":"فاقد موعد قابل ارزیابی"))));
   using var stream=new MemoryStream();using(var zip=new ZipArchive(stream,ZipArchiveMode.Create,true))
   {

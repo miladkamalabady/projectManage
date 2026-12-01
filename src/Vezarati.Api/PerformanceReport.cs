@@ -8,7 +8,8 @@ static class PerformanceReport
     const string Prefix = "performance-quality:";
     public sealed record Person(string NationalId, string DisplayName, string Title, string Unit, string Province);
     public sealed record Work(int Id, string Number, DateOnly MeetingDate, DateOnly? StartDate, DateOnly? DueDate, string Status, DateTimeOffset? UpdatedAt,
-        bool Periodic, string Frequency, bool RequiresFile, bool PublishToAll, int? GroupId);
+        bool Periodic, string Frequency, bool RequiresFile, bool PublishToAll, int? GroupId)
+    { public string MeetingTitle {get;init;}=""; public DateOnly? SessionDate {get;init;} }
     public sealed record Submission(int? Id, int ResolutionId, string NationalId, string Type, string PeriodKey, DateTimeOffset SubmittedAt, string ApprovalStatus, bool HasFiles)
     {
         public string Key => Id.HasValue ? Prefix + "report:" + Id : Prefix + "legacy:" + ResolutionId + ":" + NationalId + ":" + SubmittedAt.UtcTicks;
@@ -27,6 +28,13 @@ static class PerformanceReport
         double? Score,bool Provisional,int WithoutDeadline,int DelegatedReports)
     { public int PeriodicReports { get; init; } public int FinalReports { get; init; } }
     public sealed record ReviewRequest(int ResolutionId,string NationalId,int? ReportId,string Grade,string? Comment,DateTimeOffset? SubmittedAt=null);
+    public static bool TryMeetingRange(string? from,string? to,out DateOnly? start,out DateOnly? end)
+    {
+        start=null;end=null;
+        if(!string.IsNullOrWhiteSpace(from)){if(!DateOnly.TryParseExact(from,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var date))return false;start=date;}
+        if(!string.IsNullOrWhiteSpace(to)){if(!DateOnly.TryParseExact(to,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var date))return false;end=date;}
+        return !start.HasValue||!end.HasValue||start<=end;
+    }
     public static DateOnly Day(DateTimeOffset date) => DateOnly.FromDateTime(date.ToOffset(TimeSpan.FromHours(3.5)).DateTime);
     static string Normalize(string value) => value.Replace("ي","ی").Replace("ك","ک").Replace("‌"," ").Trim();
     public static Quality DefaultQuality(DateTimeOffset submittedAt) => new("acceptable","ارزیابی پیش‌فرض هنگام ثبت گزارش","","پیش‌فرض سامانه",submittedAt);
@@ -120,12 +128,14 @@ static class PerformanceReport
             quality.HasValue?Math.Round(quality.Value,1):null,documents.Count,completeDocs,score,pending>0,works.Count(work=>!work.DueDate.HasValue),delegated){PeriodicReports=valid.Count(row=>row.Latest!.Type=="periodic"),FinalReports=valid.Count(row=>row.Latest!.Type!="periodic")};
     }
 
-    public static async Task<Snapshot> Read(AppDb db,ClaimsPrincipal user,DateOnly from,DateOnly to,string? type,CancellationToken ct,string? selfId=null)
+    public static async Task<Snapshot> Read(AppDb db,ClaimsPrincipal user,DateOnly from,DateOnly to,string? type,CancellationToken ct,string? selfId=null,DateOnly? meetingFrom=null,DateOnly? meetingTo=null)
     {
-        var query=(selfId is null?AdminAccess.Filter(db.Resolutions.AsNoTracking(),user,db):db.Resolutions.AsNoTracking()).Where(item=>!item.IsForInformation&&!item.IsCommitteeDraft&&item.Status!="cancelled"&&item.MeetingDate<=to);
+        var query=(selfId is null?AdminAccess.Filter(db.Resolutions.AsNoTracking(),user,db):db.Resolutions.AsNoTracking()).Where(item=>!item.IsForInformation&&!item.IsCommitteeDraft&&item.Status!="cancelled"&&(item.Meeting==null?item.MeetingDate:item.Meeting.Date)<=to);
         query=type switch {"standard"=>query.Where(item=>!item.IsSpecialTracking),"minister"=>query.Where(item=>item.IsSpecialTracking&&item.SpecialTrackingType!="provincial"),"provincial"=>query.Where(item=>item.IsSpecialTracking&&item.SpecialTrackingType=="provincial"),_=>query};
         if(selfId is not null)query=query.Where(work=>work.PublishToAll||work.Assignments.Any(link=>link.NationalId==selfId)||db.GroupMembers.Any(member=>member.NationalId==selfId&&(member.GroupId==work.GroupId||work.GroupAssignments.Any(link=>link.GroupId==member.GroupId))));
-        var works=await query.Select(item=>new Work(item.Id,item.Number,item.MeetingDate,item.StartDate,item.DueDate,item.Status,item.UpdatedAt,item.RequiresPeriodicReport,item.ReportFrequency,item.RequiresReportAttachment,item.PublishToAll,item.GroupId)).ToListAsync(ct);
+        if(meetingFrom.HasValue)query=query.Where(item=>(item.Meeting==null?item.MeetingDate:item.Meeting.Date)>=meetingFrom.Value);
+        if(meetingTo.HasValue)query=query.Where(item=>(item.Meeting==null?item.MeetingDate:item.Meeting.Date)<=meetingTo.Value);
+        var works=await query.Select(item=>new Work(item.Id,item.Number,item.MeetingDate,item.StartDate,item.DueDate,item.Status,item.UpdatedAt,item.RequiresPeriodicReport,item.ReportFrequency,item.RequiresReportAttachment,item.PublishToAll,item.GroupId){MeetingTitle=item.Meeting==null?"":item.Meeting.Title,SessionDate=item.Meeting==null?item.MeetingDate:item.Meeting.Date}).ToListAsync(ct);
         var people=await db.Users.AsNoTracking().Where(user=>selfId==null||user.NationalId==selfId).Select(user=>new Person(user.NationalId,user.DisplayName,user.Title==null||user.Title==""?user.OrgPositionDesc??"":user.Title,user.OrganizationUnit??"",user.MinisterLiaisonProvince)).ToDictionaryAsync(person=>person.NationalId,ct);
         var members=await db.GroupMembers.AsNoTracking().Select(member=>new {member.GroupId,member.NationalId}).ToListAsync(ct);
         var groups=await db.Groups.AsNoTracking().ToDictionaryAsync(group=>group.Id,group=>group.Name,ct);
@@ -162,10 +172,10 @@ static class PerformanceReport
         app.MapGet("/api/reports/performance/evidence",Evidence);
         app.MapGet("/api/reports/performance/options",async(HttpContext context,AppDb db)=>!AdminAccess.IsAdmin(context.User)?Results.Forbid():Results.Ok(await db.Groups.AsNoTracking().OrderBy(group=>group.Name).Select(group=>new{group.Id,group.Name}).ToListAsync(context.RequestAborted)));
     }
-    public static Task<IResult> Get(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? person,int page=1) => GetCore(context,db,from,to,type,q,province,unit,status,person,page);
-    public static Task<IResult> Self(HttpContext context,AppDb db,string? from,string? to,int page=1) => GetCore(context,db,from,to,"all",null,null,null,null,context.User.FindFirstValue(ClaimTypes.NameIdentifier),page,true);
-    public static Task<IResult> Export(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? format) => GetCore(context,db,from,to,type,q,province,unit,status,null,1,false,format=="json"?"json":"xlsx");
-    static async Task<IResult> GetCore(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? person,int page=1,bool self=false,string? export=null)
+    public static Task<IResult> Get(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? person,int page=1,string? meetingFrom=null,string? meetingTo=null) => GetCore(context,db,from,to,type,q,province,unit,status,person,page,meetingFrom:meetingFrom,meetingTo:meetingTo);
+    public static Task<IResult> Self(HttpContext context,AppDb db,string? from,string? to,int page=1,string? meetingFrom=null,string? meetingTo=null) => GetCore(context,db,from,to,"all",null,null,null,null,context.User.FindFirstValue(ClaimTypes.NameIdentifier),page,true,meetingFrom:meetingFrom,meetingTo:meetingTo);
+    public static Task<IResult> Export(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? format,string? meetingFrom=null,string? meetingTo=null) => GetCore(context,db,from,to,type,q,province,unit,status,null,1,false,format=="json"?"json":"xlsx",meetingFrom,meetingTo);
+    static async Task<IResult> GetCore(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? person,int page=1,bool self=false,string? export=null,string? meetingFrom=null,string? meetingTo=null)
     {
         if(self?context.User.Identity?.IsAuthenticated!=true:!AdminAccess.IsAdmin(context.User))return Results.Forbid();
         context.Response.Headers.CacheControl="no-store";
@@ -176,7 +186,8 @@ static class PerformanceReport
         start=end.Year>1||end.Month>3?end.AddMonths(-3):DateOnly.MinValue;
         if(!string.IsNullOrWhiteSpace(from)){if(!DateOnly.TryParseExact(from,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var parsed))return Results.BadRequest();start=parsed;}
         if(start>end)return Results.BadRequest(new{error="بازه زمانی معتبر نیست."});
-        var ct=context.RequestAborted;var data=await Read(db,context.User,start,end,type,ct,self?person:null);
+        if(!TryMeetingRange(meetingFrom,meetingTo,out var meetingStart,out var meetingEnd))return Results.BadRequest(new{error="بازهٔ تاریخ جلسه معتبر نیست."});
+        var ct=context.RequestAborted;var data=await Read(db,context.User,start,end,type,ct,self?person:null,meetingStart,meetingEnd);
         var term=Normalize(q??"");
         var candidates=data.People.Values.Where(user=>data.ByPerson[user.NationalId].Any()).Where(user=>
             (self||AdminAccess.Scope(context.User)==null||data.Recipients.Values.Any(ids=>ids.Contains(user.NationalId))||data.Reports.Any(report=>report.NationalId==user.NationalId))&&
@@ -185,7 +196,7 @@ static class PerformanceReport
             (!unit.HasValue||data.Members.GetValueOrDefault(unit.Value,[]).Contains(user.NationalId)||Normalize(user.Unit)==Normalize(data.Groups.GetValueOrDefault(unit.Value,"\u0001")))).ToList();
         var cards=candidates.Select(user=>{ct.ThrowIfCancellationRequested();return Evaluate(data,user);}).Where(card=>status!="pending-review"||card.PendingReviews>0).Where(card=>status!="overdue"||card.AverageDelay>0).Where(card=>status!="no-data"||card.Obligations==0).OrderByDescending(card=>card.Score).ThenBy(card=>card.DisplayName).ThenBy(card=>card.NationalId).ToList();
         var summary=new{users=cards.Count,provisionalUsers=cards.Count(card=>card.Provisional),assessed=cards.Count(card=>card.Score.HasValue),averageScore=cards.Any(card=>card.Score.HasValue)?Math.Round(cards.Where(card=>card.Score.HasValue).Average(card=>card.Score!.Value),1):(double?)null,pendingReviews=cards.Sum(card=>card.PendingReviews),overdueUsers=cards.Count(card=>card.AverageDelay>0),averageCoverage=cards.Count==0?0:Math.Round(cards.Average(card=>card.Coverage),1),scoreBands=new[]{new{label="کمتر از ۵۰",count=cards.Count(card=>card.Score<50)},new{label="۵۰ تا ۶۹",count=cards.Count(card=>card.Score>=50&&card.Score<70)},new{label="۷۰ تا ۸۴",count=cards.Count(card=>card.Score>=70&&card.Score<85)},new{label="۸۵ تا ۱۰۰",count=cards.Count(card=>card.Score>=85)},new{label="بدون امتیاز",count=cards.Count(card=>card.Score==null)}}};
-        if(export=="xlsx")return Results.File(PerformanceSpreadsheet.Create(cards,start,end),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","performance.xlsx");
+        if(export=="xlsx")return Results.File(PerformanceSpreadsheet.Create(cards,start,end,meetingStart,meetingEnd),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","performance.xlsx");
         page=Math.Max(1,page);
         if(!string.IsNullOrWhiteSpace(person))
         {
@@ -194,9 +205,9 @@ static class PerformanceReport
             var selected=rows.Skip((page-1)*50).Take(50).ToList();var workIds=selected.Select(row=>row.Work.Id).ToList();
             var titles=await db.Resolutions.AsNoTracking().Where(work=>workIds.Contains(work.Id)).ToDictionaryAsync(work=>work.Id,work=>work.Text,ct);
             var delegated=data.ByReporter[person].Where(report=>!data.Recipients[report.ResolutionId].Contains(person)&&Day(report.SubmittedAt)>=start&&Day(report.SubmittedAt)<=end).OrderByDescending(report=>report.SubmittedAt).Take(50).Select(report=>new{resolutionId=report.ResolutionId,number=data.Works.First(work=>work.Id==report.ResolutionId).Number,reportId=report.Id,submittedAt=report.SubmittedAt,quality=data.Reviews.GetValueOrDefault(report.Key),canReview=context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person});
-            return Results.Ok(new{from=start,to=end,card=Evaluate(data,user),total=rows.Count,page,delegated,deliveries=self?Array.Empty<object>(): (object)await PerformanceDelivery.History(db,context.User,person,ct),items=selected.Select(row=>new{resolutionId=row.Work.Id,row.Work.Number,text=titles.GetValueOrDefault(row.Work.Id,""),row.PeriodKey,row.DueDate,row.DelayDays,reportType=row.Latest?.Type,hasReport=row.Latest is not null,onTime=row.First is not null&&Day(row.First.SubmittedAt)<=row.DueDate,reportId=row.Latest?.Id,submittedAt=row.Latest?.SubmittedAt,requiredAttachment=row.Work.RequiresFile,hasFiles=row.Latest?.HasFiles,quality=row.Review,canReview=!self&&row.Latest is not null&&context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person})});
+            return Results.Ok(new{from=start,to=end,meetingFrom=meetingStart,meetingTo=meetingEnd,card=Evaluate(data,user),total=rows.Count,page,delegated,deliveries=self?Array.Empty<object>(): (object)await PerformanceDelivery.History(db,context.User,person,ct),items=selected.Select(row=>new{resolutionId=row.Work.Id,row.Work.Number,meetingDate=row.Work.SessionDate??row.Work.MeetingDate,meetingTitle=row.Work.MeetingTitle,text=titles.GetValueOrDefault(row.Work.Id,""),row.PeriodKey,row.DueDate,row.DelayDays,reportType=row.Latest?.Type,hasReport=row.Latest is not null,onTime=row.First is not null&&Day(row.First.SubmittedAt)<=row.DueDate,reportId=row.Latest?.Id,submittedAt=row.Latest?.SubmittedAt,requiredAttachment=row.Work.RequiresFile,hasFiles=row.Latest?.HasFiles,quality=row.Review,canReview=!self&&row.Latest is not null&&context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person})});
         }
-        return Results.Ok(new{from=start,to=end,summary,total=cards.Count,page,items=export=="json"?cards:cards.Skip((page-1)*50).Take(50)});
+        return Results.Ok(new{from=start,to=end,meetingFrom=meetingStart,meetingTo=meetingEnd,summary,total=cards.Count,page,items=export=="json"?cards:cards.Skip((page-1)*50).Take(50)});
     }
     public static async Task<IResult> Evidence(HttpContext context,AppDb db,int resolutionId,string nationalId,int? reportId)
     {
