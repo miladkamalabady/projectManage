@@ -448,6 +448,8 @@ public sealed class AppDb(DbContextOptions<AppDb> options, ILogger<AppDb> logger
                             var text = BaleMessageText.WithDetectedResolutionTags(BaleMessageText.WithResolutionId(notification.Text, notification.ResolutionId));
                             if (isConfidential) text = BaleMessageText.RedactConfidentialResolutionText(text);
                             var now = DateTimeOffset.UtcNow;
+                            // Periodic submissions remain visible in-app and browser push, without a Bale message to admin.
+                            if (notification.Type != "periodic-report")
                             BaleMessageQueue.Add(new BaleQueuedMessage
                             {
                                 NationalId = notification.NationalId,
@@ -1528,3 +1530,4 @@ public sealed class BrowserPushQueueService(IServiceScopeFactory scopeFactory, I
         }
     }
 }
+
