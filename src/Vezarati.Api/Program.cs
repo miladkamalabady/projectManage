@@ -932,6 +932,8 @@ app.MapGet("/api/attendance/report", async (string? from, string? to, AppDb db) 
     return Results.Ok(new { meetings });
 });
 
+app.MapPost("/api/resolutions/worksheet", ResolutionWorksheet.Read);
+
 app.MapGet("/api/resolutions", async (HttpContext context, AppDb db, string? view, string? ids, string? q) =>
 {
     if (view is "report-index" or "report-items")

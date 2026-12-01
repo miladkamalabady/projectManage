@@ -106,8 +106,10 @@ static class PerformanceReport
         }
         return result;
     }
-    public static Card Evaluate(Snapshot data,Person person)
+    public static Card Evaluate(Snapshot data,Person person,string? metrics=null)
     {
+        if(!PerformanceMetrics.TryNormalize(metrics,out var selectedMetrics))throw new ArgumentException("Invalid performance metrics",nameof(metrics));
+        var selected=selectedMetrics.Split(',').ToHashSet();
         var works=data.ByPerson[person.NationalId].ToList();
         var rows=Obligations(data,person.NationalId);var valid=rows.Where(row=>row.Latest is not null).ToList();
         var reviewed=valid.Where(row=>row.Review is not null).ToList();var pending=valid.Count-reviewed.Count;
@@ -118,10 +120,11 @@ static class PerformanceReport
         double? score=null;
         if(rows.Count>0)
         {
-            var weighted=coverage*35+timely*30;var weight=65;
-            if(documents.Count>0){weighted+=completeDocs*100d/documents.Count*10;weight+=10;}
-            if(pending==0&&quality.HasValue){weighted+=quality.Value*25;weight+=25;}
-            score=Math.Round(weighted/weight,1);
+            double weighted=0;var weight=0;
+            if(selected.Contains("response")){weighted+=coverage*35;weight+=35;}
+            if(selected.Contains("time")){weighted+=timely*30;weight+=30;}
+            if(selected.Contains("quality")&&quality.HasValue){weighted+=quality.Value*25;weight+=25;}
+            if(weight>0)score=Math.Round(weighted/weight,1);
         }
         var delegated=data.ByReporter[person.NationalId].Count(report=>!data.Recipients[report.ResolutionId].Contains(person.NationalId)&&Day(report.SubmittedAt)>=data.From&&Day(report.SubmittedAt)<=data.To);
         return new Card(person.NationalId,person.DisplayName,person.Title,person.Unit,works.Count,rows.Count,valid.Count,onTime,Math.Round(coverage,1),Math.Round(timely,1),rows.Count==0?0:Math.Round(rows.Average(row=>row.DelayDays),1),pending,
@@ -172,13 +175,14 @@ static class PerformanceReport
         app.MapGet("/api/reports/performance/evidence",Evidence);
         app.MapGet("/api/reports/performance/options",async(HttpContext context,AppDb db)=>!AdminAccess.IsAdmin(context.User)?Results.Forbid():Results.Ok(await db.Groups.AsNoTracking().OrderBy(group=>group.Name).Select(group=>new{group.Id,group.Name}).ToListAsync(context.RequestAborted)));
     }
-    public static Task<IResult> Get(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? person,int page=1,string? meetingFrom=null,string? meetingTo=null,string? cohort=null) => GetCore(context,db,from,to,type,q,province,unit,status,person,page,meetingFrom:meetingFrom,meetingTo:meetingTo,cohort:cohort);
-    public static Task<IResult> Self(HttpContext context,AppDb db,string? from,string? to,int page=1,string? meetingFrom=null,string? meetingTo=null) => GetCore(context,db,from,to,"all",null,null,null,null,context.User.FindFirstValue(ClaimTypes.NameIdentifier),page,true,meetingFrom:meetingFrom,meetingTo:meetingTo);
-    public static Task<IResult> Export(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? format,string? meetingFrom=null,string? meetingTo=null,string? cohort=null) => GetCore(context,db,from,to,type,q,province,unit,status,null,1,false,format=="json"?"json":"xlsx",meetingFrom,meetingTo,cohort);
-    static async Task<IResult> GetCore(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? person,int page=1,bool self=false,string? export=null,string? meetingFrom=null,string? meetingTo=null,string? cohort=null)
+    public static Task<IResult> Get(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? person,int page=1,string? meetingFrom=null,string? meetingTo=null,string? cohort=null,string? metrics=null) => GetCore(context,db,from,to,type,q,province,unit,status,person,page,meetingFrom:meetingFrom,meetingTo:meetingTo,cohort:cohort,metrics:metrics);
+    public static Task<IResult> Self(HttpContext context,AppDb db,string? from,string? to,int page=1,string? meetingFrom=null,string? meetingTo=null,string? metrics=null) => GetCore(context,db,from,to,"all",null,null,null,null,context.User.FindFirstValue(ClaimTypes.NameIdentifier),page,true,meetingFrom:meetingFrom,meetingTo:meetingTo,metrics:metrics);
+    public static Task<IResult> Export(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? format,string? meetingFrom=null,string? meetingTo=null,string? cohort=null,string? metrics=null) => GetCore(context,db,from,to,type,q,province,unit,status,null,1,false,format=="json"?"json":"xlsx",meetingFrom,meetingTo,cohort,metrics);
+    static async Task<IResult> GetCore(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? person,int page=1,bool self=false,string? export=null,string? meetingFrom=null,string? meetingTo=null,string? cohort=null,string? metrics=null)
     {
         if(self?context.User.Identity?.IsAuthenticated!=true:!AdminAccess.IsAdmin(context.User))return Results.Forbid();
         context.Response.Headers.CacheControl="no-store";
+        if(!PerformanceMetrics.TryNormalize(metrics,out var selectedMetrics))return Results.BadRequest(new{error="حداقل یک معیار معتبر برای محاسبه انتخاب کنید."});
         if(!PerformanceCohorts.Valid(cohort))return Results.BadRequest(new{error="گروه کاربران معتبر نیست."});
         if(self&&string.IsNullOrWhiteSpace(person))return Results.Unauthorized();
         if(type is not(null or "" or "all" or "standard" or "minister" or "provincial")||status is not(null or "" or "all" or "pending-review" or "overdue" or "no-data"))return Results.BadRequest();
@@ -196,9 +200,9 @@ static class PerformanceReport
             (term.Length==0||Normalize(user.DisplayName+" "+user.NationalId+" "+user.Title+" "+user.Unit).Contains(term))&&
             (string.IsNullOrWhiteSpace(province)||Normalize(user.Title+" "+user.Unit+" "+user.Province).Contains(Normalize(province)))&&
             (!unit.HasValue||data.Members.GetValueOrDefault(unit.Value,[]).Contains(user.NationalId)||Normalize(user.Unit)==Normalize(data.Groups.GetValueOrDefault(unit.Value,"\u0001")))).ToList();
-        var cards=candidates.Select(user=>{ct.ThrowIfCancellationRequested();return Evaluate(data,user);}).Where(card=>status!="pending-review"||card.PendingReviews>0).Where(card=>status!="overdue"||card.AverageDelay>0).Where(card=>status!="no-data"||card.Obligations==0).OrderByDescending(card=>card.Score).ThenBy(card=>card.DisplayName).ThenBy(card=>card.NationalId).ToList();
+        var cards=candidates.Select(user=>{ct.ThrowIfCancellationRequested();return Evaluate(data,user,selectedMetrics);}).Where(card=>status!="pending-review"||card.PendingReviews>0).Where(card=>status!="overdue"||card.AverageDelay>0).Where(card=>status!="no-data"||card.Obligations==0).OrderByDescending(card=>card.Score).ThenBy(card=>card.DisplayName).ThenBy(card=>card.NationalId).ToList();
         var summary=new{users=cards.Count,provisionalUsers=cards.Count(card=>card.Provisional),assessed=cards.Count(card=>card.Score.HasValue),averageScore=cards.Any(card=>card.Score.HasValue)?Math.Round(cards.Where(card=>card.Score.HasValue).Average(card=>card.Score!.Value),1):(double?)null,pendingReviews=cards.Sum(card=>card.PendingReviews),overdueUsers=cards.Count(card=>card.AverageDelay>0),averageCoverage=cards.Count==0?0:Math.Round(cards.Average(card=>card.Coverage),1),scoreBands=new[]{new{label="کمتر از ۵۰",count=cards.Count(card=>card.Score<50)},new{label="۵۰ تا ۶۹",count=cards.Count(card=>card.Score>=50&&card.Score<70)},new{label="۷۰ تا ۸۴",count=cards.Count(card=>card.Score>=70&&card.Score<85)},new{label="۸۵ تا ۱۰۰",count=cards.Count(card=>card.Score>=85)},new{label="بدون امتیاز",count=cards.Count(card=>card.Score==null)}}};
-        if(export=="xlsx")return Results.File(PerformanceSpreadsheet.Create(cards,start,end,meetingStart,meetingEnd,cohort),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","performance.xlsx");
+        if(export=="xlsx")return Results.File(PerformanceSpreadsheet.Create(cards,start,end,meetingStart,meetingEnd,cohort,selectedMetrics),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","performance.xlsx");
         page=Math.Max(1,page);
         if(!string.IsNullOrWhiteSpace(person))
         {
@@ -207,9 +211,9 @@ static class PerformanceReport
             var selected=rows.Skip((page-1)*50).Take(50).ToList();var workIds=selected.Select(row=>row.Work.Id).ToList();
             var titles=await db.Resolutions.AsNoTracking().Where(work=>workIds.Contains(work.Id)).ToDictionaryAsync(work=>work.Id,work=>work.Text,ct);
             var delegated=data.ByReporter[person].Where(report=>!data.Recipients[report.ResolutionId].Contains(person)&&Day(report.SubmittedAt)>=start&&Day(report.SubmittedAt)<=end).OrderByDescending(report=>report.SubmittedAt).Take(50).Select(report=>new{resolutionId=report.ResolutionId,number=data.Works.First(work=>work.Id==report.ResolutionId).Number,reportId=report.Id,submittedAt=report.SubmittedAt,quality=data.Reviews.GetValueOrDefault(report.Key),canReview=context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person});
-            return Results.Ok(new{from=start,to=end,cohort,meetingFrom=meetingStart,meetingTo=meetingEnd,card=Evaluate(data,user),total=rows.Count,page,delegated,deliveries=self?Array.Empty<object>(): (object)await PerformanceDelivery.History(db,context.User,person,ct),items=selected.Select(row=>new{resolutionId=row.Work.Id,row.Work.Number,meetingDate=row.Work.SessionDate??row.Work.MeetingDate,meetingTitle=row.Work.MeetingTitle,text=titles.GetValueOrDefault(row.Work.Id,""),row.PeriodKey,row.DueDate,row.DelayDays,reportType=row.Latest?.Type,hasReport=row.Latest is not null,onTime=row.First is not null&&Day(row.First.SubmittedAt)<=row.DueDate,reportId=row.Latest?.Id,submittedAt=row.Latest?.SubmittedAt,requiredAttachment=row.Work.RequiresFile,hasFiles=row.Latest?.HasFiles,quality=row.Review,canReview=!self&&row.Latest is not null&&context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person})});
+            return Results.Ok(new{from=start,to=end,cohort,metrics=selectedMetrics,meetingFrom=meetingStart,meetingTo=meetingEnd,card=Evaluate(data,user,selectedMetrics),total=rows.Count,page,delegated,deliveries=self?Array.Empty<object>(): (object)await PerformanceDelivery.History(db,context.User,person,ct),items=selected.Select(row=>new{resolutionId=row.Work.Id,row.Work.Number,meetingDate=row.Work.SessionDate??row.Work.MeetingDate,meetingTitle=row.Work.MeetingTitle,text=titles.GetValueOrDefault(row.Work.Id,""),row.PeriodKey,row.DueDate,row.DelayDays,reportType=row.Latest?.Type,hasReport=row.Latest is not null,onTime=row.First is not null&&Day(row.First.SubmittedAt)<=row.DueDate,reportId=row.Latest?.Id,submittedAt=row.Latest?.SubmittedAt,requiredAttachment=row.Work.RequiresFile,hasFiles=row.Latest?.HasFiles,quality=row.Review,canReview=!self&&row.Latest is not null&&context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person})});
         }
-        return Results.Ok(new{from=start,to=end,cohort,meetingFrom=meetingStart,meetingTo=meetingEnd,summary,total=cards.Count,page,items=export=="json"?cards:cards.Skip((page-1)*50).Take(50)});
+        return Results.Ok(new{from=start,to=end,cohort,metrics=selectedMetrics,meetingFrom=meetingStart,meetingTo=meetingEnd,summary,total=cards.Count,page,items=export=="json"?cards:cards.Skip((page-1)*50).Take(50)});
     }
     public static async Task<IResult> Evidence(HttpContext context,AppDb db,int resolutionId,string nationalId,int? reportId)
     {
