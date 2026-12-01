@@ -229,6 +229,12 @@ using(var worksheetDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemory
 // Ranking uses rounded displayed scores, competition ties, null scores unranked.
 var rankFixture=PerformanceReport.RankCards(new[]{card with{NationalId="r4",Score=null},card with{NationalId="r3",Score=70},card with{NationalId="r1",Score=90},card with{NationalId="r2",Score=90}});
 Check(rankFixture.Select(item=>item.Rank).SequenceEqual(new int?[]{1,1,3,null}),"Tied ranks or unscored rank incorrect");
+var cutoffFixture=PerformanceReport.RankCards(new double?[]{100,90,80,70,60,60,60,50,null}.Select((score,index)=>card with{NationalId="cutoff-"+index,Score=score}));
+var cutoffLeaders=PerformanceReport.TopLeaders(cutoffFixture);
+Check(cutoffLeaders.Count==7&&cutoffLeaders.Count(item=>item.Rank==5)==3&&!cutoffLeaders.Any(item=>item.Score==50||item.Score==null),"Fifth-place ties were truncated or lower scores included");
+var equalLeaders=PerformanceReport.TopLeaders(PerformanceReport.RankCards(Enumerable.Range(1,12).Select(index=>card with{NationalId="equal-"+index,Score=100})));
+Check(equalLeaders.Count==12&&equalLeaders.All(item=>item.Rank==1),"Large shared first place was truncated");
+Check(PerformanceReport.TopLeaders([]).Count==0,"Empty podium returned people");
 var firstRankPage=Value(await PerformanceReport.Get(Context(),db,"2026-01-01","2026-01-31",null,null,null,null,null,null,page:1));
 var secondRankPage=Value(await PerformanceReport.Get(Context(),db,"2026-01-01","2026-01-31",null,null,null,null,null,null,page:2));
 Check(firstRankPage.GetProperty("topFive").GetRawText()==secondRankPage.GetProperty("topFive").GetRawText(),"Leaders change with pagination");
@@ -258,4 +264,5 @@ using(var subjectDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDa
  Check((await AdminAccess.CanRequest(new DefaultHttpContext{Request={Path="/api/settings/resolution-subjects",Method="GET"},User=Context(AdminAccess.Council).User},subjectDb)),"Scoped admin cannot load subjects");
 }
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale delivery, self-only scorecards, all-page XLSX/print exports and chart totals.");
+
 

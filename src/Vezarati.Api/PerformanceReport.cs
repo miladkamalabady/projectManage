@@ -33,6 +33,7 @@ static class PerformanceReport
         int? rank=null; double? previous=null;
         return ordered.Select((card,index)=>{if(card.Score.HasValue && card.Score!=previous)rank=index+1;previous=card.Score;return card with{Rank=card.Score.HasValue?rank:null};}).ToList();
     }
+    public static List<Card> TopLeaders(IEnumerable<Card> rankedCards) => rankedCards.Where(card=>card.Score.HasValue && card.Rank is >=1 and <=5).ToList();
     public sealed record ReviewRequest(int ResolutionId,string NationalId,int? ReportId,string Grade,string? Comment,DateTimeOffset? SubmittedAt=null);
     public static bool TryMeetingRange(string? from,string? to,out DateOnly? start,out DateOnly? end)
     {
@@ -220,7 +221,7 @@ static class PerformanceReport
             var delegated=data.ByReporter[person].Where(report=>!data.Recipients[report.ResolutionId].Contains(person)&&Day(report.SubmittedAt)>=start&&Day(report.SubmittedAt)<=end).OrderByDescending(report=>report.SubmittedAt).Take(50).Select(report=>new{resolutionId=report.ResolutionId,number=data.Works.First(work=>work.Id==report.ResolutionId).Number,reportId=report.Id,submittedAt=report.SubmittedAt,quality=data.Reviews.GetValueOrDefault(report.Key),canReview=context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person});
             return Results.Ok(new{from=start,to=end,cohort,metrics=selectedMetrics,meetingFrom=meetingStart,meetingTo=meetingEnd,card=cards.FirstOrDefault(card=>card.NationalId==person)??Evaluate(data,user,selectedMetrics),total=rows.Count,page,delegated,deliveries=self?Array.Empty<object>(): (object)await PerformanceDelivery.History(db,context.User,person,ct),items=selected.Select(row=>new{resolutionId=row.Work.Id,row.Work.Number,meetingDate=row.Work.SessionDate??row.Work.MeetingDate,meetingTitle=row.Work.MeetingTitle,text=titles.GetValueOrDefault(row.Work.Id,""),row.PeriodKey,row.DueDate,row.DelayDays,reportType=row.Latest?.Type,hasReport=row.Latest is not null,onTime=row.First is not null&&Day(row.First.SubmittedAt)<=row.DueDate,reportId=row.Latest?.Id,submittedAt=row.Latest?.SubmittedAt,requiredAttachment=row.Work.RequiresFile,hasFiles=row.Latest?.HasFiles,quality=row.Review,canReview=!self&&row.Latest is not null&&context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person})});
         }
-        return Results.Ok(new{from=start,to=end,cohort,metrics=selectedMetrics,meetingFrom=meetingStart,meetingTo=meetingEnd,summary,total=cards.Count,page,topFive=cards.Where(card=>card.Score.HasValue).Take(5).Select(card=>new{card.NationalId,card.DisplayName,card.Title,card.Unit,card.Score,card.Rank}),items=export=="json"?cards:cards.Skip((page-1)*50).Take(50)});
+        return Results.Ok(new{from=start,to=end,cohort,metrics=selectedMetrics,meetingFrom=meetingStart,meetingTo=meetingEnd,summary,total=cards.Count,page,topFive=TopLeaders(cards).Select(card=>new{card.NationalId,card.DisplayName,card.Title,card.Unit,card.Score,card.Rank}),items=export=="json"?cards:cards.Skip((page-1)*50).Take(50)});
     }
     public static async Task<IResult> Evidence(HttpContext context,AppDb db,int resolutionId,string nationalId,int? reportId)
     {
@@ -267,4 +268,5 @@ static class PerformanceReport
         await db.SaveChangesAsync(ct);return Results.Ok(quality);
     }
 }
+
 
