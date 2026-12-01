@@ -9,7 +9,7 @@ static class PerformanceDelivery
 {
     const string Prefix="performance-delivery:";
     public sealed record SendRequest(string NationalId,string RequestId,string? From=null,string? To=null,string? Type=null,string? MeetingFrom=null,string? MeetingTo=null,string? Cohort=null,string? Metrics=null);
-    public sealed record Audit(string RecipientId,string SenderId,string SenderName,DateOnly From,DateOnly To,string Scope,DateTimeOffset QueuedAt,long QueueId,double? Score,bool Provisional,DateOnly? MeetingFrom=null,DateOnly? MeetingTo=null,string? Cohort=null,string? Metrics=null);
+    public sealed record Audit(string RecipientId,string SenderId,string SenderName,DateOnly From,DateOnly To,string Scope,DateTimeOffset QueuedAt,long QueueId,double? Score,bool Provisional,DateOnly? MeetingFrom=null,DateOnly? MeetingTo=null,string? Cohort=null,string? Metrics=null,string? PolicyMode=null);
     public static string ScopeLabel(ClaimsPrincipal user,string? type)=>AdminAccess.Scope(user) switch {
         "council"=>"مصوبات شورای معاونین","provincial"=>"مصوبات سفرهای استانی","minister"=>"دستورات ویژه وزیر",
         "minister-liaison"=>"دستورات ویژه وزیر استان "+user.FindFirstValue("minister-province"),
@@ -58,10 +58,11 @@ static class PerformanceDelivery
         if(!await db.Settings.AsNoTracking().AnyAsync(setting=>setting.Key=="BaleNotificationsEnabled"&&setting.Value=="true",ct))return Results.Conflict(new{error="ارسال بله در تنظیمات سامانه غیرفعال است."});
         var mobile=await db.Users.AsNoTracking().Where(user=>user.NationalId==request.NationalId).Select(user=>user.Mobile).SingleOrDefaultAsync(ct);
         if(string.IsNullOrWhiteSpace(mobile))return Results.BadRequest(new{error="برای این کاربر شماره موبایل ثبت نشده است."});
-        var card=PerformanceReport.Evaluate(data,person,metrics);var now=DateTimeOffset.UtcNow;var text=Message(card,start,end,scope);
+        var policy=PerformancePolicy.Current;var card=PerformanceReport.Evaluate(data,person,metrics,policy);var now=DateTimeOffset.UtcNow;var text=Message(card,start,end,scope);
         if(meetingStart.HasValue||meetingEnd.HasValue)text+="\nتاریخ جلسه: "+(meetingStart.HasValue?JalaliDate.FromGregorian(meetingStart.Value):"بدون محدودیت شروع")+" تا "+(meetingEnd.HasValue?JalaliDate.FromGregorian(meetingEnd.Value):"بدون محدودیت پایان");
         if(!string.IsNullOrEmpty(request.Cohort))text+="\nگروه کاربران: "+PerformanceCohorts.Label(request.Cohort);
-        text+="\nمعیارهای محاسبه: "+PerformanceMetrics.Label(metrics);
+        text+="\nمعیارهای محاسبه: "+PerformanceMetrics.Label(metrics)+"\n"+policy.Description;
+        text+="\nمصوبات دارای تعهد: "+card.AssessedTasks+" · پاسخ‌داده: "+card.RespondedTasks+" · بدون پاسخ: "+card.RemainingTasks;
         var queue=new BaleQueuedMessage{NationalId=request.NationalId,Mobile=mobile,Text=text,Status="pending",CreatedAtUnixMs=now.ToUnixTimeMilliseconds(),NextAttemptAtUnixMs=now.ToUnixTimeMilliseconds()};
         var browserPushQueued=await db.BrowserPushSubscriptions.AsNoTracking().AnyAsync(sub=>sub.NationalId==request.NationalId,ct);
         await using var transaction=await db.Database.BeginTransactionAsync(ct);
@@ -71,7 +72,7 @@ static class PerformanceDelivery
             if(browserPushQueued)db.BrowserPushQueue.Add(new BrowserPushQueueItem{NationalId=request.NationalId,Title="کارنامه عملکرد شما آماده است",Text="ادمین کارنامه عملکرد شما را ارسال کرده است. برای مشاهده وارد سامانه شوید.",Url="/my-performance?from="+start.ToString("yyyy-MM-dd")+"&to="+end.ToString("yyyy-MM-dd")+(meetingStart.HasValue?"&meetingFrom="+meetingStart.Value.ToString("yyyy-MM-dd"):"")+(meetingEnd.HasValue?"&meetingTo="+meetingEnd.Value.ToString("yyyy-MM-dd"):"")+"&metrics="+Uri.EscapeDataString(metrics),Status="pending",CreatedAtUnixMs=now.ToUnixTimeMilliseconds(),NextAttemptAtUnixMs=now.ToUnixTimeMilliseconds()});
             db.Notifications.Add(new UserNotification{NationalId=request.NationalId,Type="performance-card",DateKey=key,Text=text,CreatedAt=now});
             await db.SaveChangesAsync(ct);
-            var audit=new Audit(request.NationalId,senderId,context.User.Identity?.Name??"ادمین",start,end,scope,now,queue.Id,card.Score,card.Provisional,meetingStart,meetingEnd,request.Cohort,metrics);
+            var audit=new Audit(request.NationalId,senderId,context.User.Identity?.Name??"ادمین",start,end,scope,now,queue.Id,card.Score,card.Provisional,meetingStart,meetingEnd,request.Cohort,metrics,policy.Mode);
             db.Settings.Add(new AppSetting{Key=key,Value=JsonSerializer.Serialize(audit)});await db.SaveChangesAsync(ct);await transaction.CommitAsync(ct);
         }
         catch(DbUpdateException exception) when(exception.InnerException is SqlException{Number:2601 or 2627})
@@ -93,3 +94,4 @@ static class PerformanceDelivery
         return recent.Select(audit=>new{audit.SenderName,audit.QueuedAt,audit.Scope,audit.From,audit.To,audit.MeetingFrom,audit.MeetingTo,audit.Cohort,audit.Metrics,status=queues.GetValueOrDefault(audit.QueueId)?.Status??"unknown",sentAtUnixMs=queues.GetValueOrDefault(audit.QueueId)?.SentAtUnixMs}).ToList();
     }
 }
+

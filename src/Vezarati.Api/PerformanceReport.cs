@@ -26,7 +26,8 @@ static class PerformanceReport
     public sealed record Card(string NationalId,string DisplayName,string Title,string Unit,int TaskCount,int Obligations,int ValidReports,int OnTime,
         double Coverage,double OnTimePercent,double AverageDelay,int PendingReviews,double? QualityAverage,int RequiredDocuments,int CompleteDocuments,
         double? Score,bool Provisional,int WithoutDeadline,int DelegatedReports)
-    { public int? Rank { get; init; } public int PeriodicReports { get; init; } public int FinalReports { get; init; } }
+    { public int AssessedTasks {get;init;} public int RespondedTasks {get;init;} public int RemainingTasks {get;init;} public List<ScorePart> ScoreParts {get;init;}=[]; public int? Rank { get; init; } public int PeriodicReports { get; init; } public int FinalReports { get; init; } }
+    public sealed record ScorePart(string Key,string Label,double Value,double Weight,double Points);
     public static List<Card> RankCards(IEnumerable<Card> cards)
     {
         var ordered=cards.OrderByDescending(card=>card.Score).ThenBy(card=>card.DisplayName).ThenBy(card=>card.NationalId).ToList();
@@ -113,9 +114,10 @@ static class PerformanceReport
         }
         return result;
     }
-    public static Card Evaluate(Snapshot data,Person person,string? metrics=null)
+    public static Card Evaluate(Snapshot data,Person person,string? metrics=null,PerformancePolicy.Rules? policy=null)
     {
         if(!PerformanceMetrics.TryNormalize(metrics,out var selectedMetrics))throw new ArgumentException("Invalid performance metrics",nameof(metrics));
+        policy??=PerformancePolicy.Standard;
         var selected=selectedMetrics.Split(',').ToHashSet();
         var works=data.ByPerson[person.NationalId].ToList();
         var rows=Obligations(data,person.NationalId);var valid=rows.Where(row=>row.Latest is not null).ToList();
@@ -125,28 +127,32 @@ static class PerformanceReport
         var documents=rows.Where(row=>row.Work.RequiresFile).ToList();var completeDocs=documents.Count(row=>row.Latest?.HasFiles==true);
         double? quality=reviewed.Count==0?null:reviewed.Average(row=>QualityScore(row.Review!.Grade));
         double? score=null;
+        var components=new List<(string Key,string Label,double Value,int Weight)>();
         if(rows.Count>0)
         {
-            double weighted=0;var weight=0;
-            if(selected.Contains("response")){weighted+=coverage*35;weight+=35;}
-            if(selected.Contains("time")){weighted+=timely*30;weight+=30;}
-            if(selected.Contains("quality")&&quality.HasValue){weighted+=quality.Value*25;weight+=25;}
-            if(weight>0)score=Math.Round(weighted/weight,1);
+            if(selected.Contains("response")&&policy.ResponseWeight>0)components.Add(("response","میزان پاسخ‌دهی",coverage,policy.ResponseWeight));
+            if(selected.Contains("time")&&policy.TimeWeight>0)components.Add(("time","رعایت زمان",timely,policy.TimeWeight));
+            if(selected.Contains("quality")&&quality.HasValue&&policy.QualityWeight>0)components.Add(("quality","کیفیت",quality.Value,policy.QualityWeight));
+            var weight=components.Sum(item=>item.Weight);
+            if(weight>0)score=Math.Round(components.Sum(item=>item.Value*item.Weight)/weight,1);
         }
+        var totalWeight=components.Sum(item=>item.Weight);
+        var parts=components.Select(item=>new ScorePart(item.Key,item.Label,Math.Round(item.Value,1),Math.Round(item.Weight*100d/totalWeight,1),Math.Round(item.Value*item.Weight/totalWeight,2))).ToList();
         var delegated=data.ByReporter[person.NationalId].Count(report=>!data.Recipients[report.ResolutionId].Contains(person.NationalId)&&Day(report.SubmittedAt)>=data.From&&Day(report.SubmittedAt)<=data.To);
         return new Card(person.NationalId,person.DisplayName,person.Title,person.Unit,works.Count,rows.Count,valid.Count,onTime,Math.Round(coverage,1),Math.Round(timely,1),rows.Count==0?0:Math.Round(rows.Average(row=>row.DelayDays),1),pending,
-            quality.HasValue?Math.Round(quality.Value,1):null,documents.Count,completeDocs,score,pending>0,works.Count(work=>!work.DueDate.HasValue),delegated){PeriodicReports=valid.Count(row=>row.Latest!.Type=="periodic"),FinalReports=valid.Count(row=>row.Latest!.Type!="periodic")};
+            quality.HasValue?Math.Round(quality.Value,1):null,documents.Count,completeDocs,score,pending>0,works.Count(work=>!work.DueDate.HasValue),delegated){AssessedTasks=rows.Select(row=>row.Work.Id).Distinct().Count(),RespondedTasks=valid.Select(row=>row.Work.Id).Distinct().Count(),RemainingTasks=rows.Where(row=>row.Latest is null).Select(row=>row.Work.Id).Distinct().Count(),ScoreParts=parts,PeriodicReports=valid.Count(row=>row.Latest!.Type=="periodic"),FinalReports=valid.Count(row=>row.Latest!.Type!="periodic")};
     }
 
-    public static async Task<Snapshot> Read(AppDb db,ClaimsPrincipal user,DateOnly from,DateOnly to,string? type,CancellationToken ct,string? selfId=null,DateOnly? meetingFrom=null,DateOnly? meetingTo=null)
+    public static async Task<Snapshot> Read(AppDb db,ClaimsPrincipal user,DateOnly from,DateOnly to,string? type,CancellationToken ct,string? selfId=null,DateOnly? meetingFrom=null,DateOnly? meetingTo=null,string? focusId=null)
     {
+        var recipientId=selfId??focusId;
         var query=(selfId is null?AdminAccess.Filter(db.Resolutions.AsNoTracking(),user,db):db.Resolutions.AsNoTracking()).Where(item=>!item.IsForInformation&&!item.IsCommitteeDraft&&item.Status!="cancelled"&&(item.Meeting==null?item.MeetingDate:item.Meeting.Date)<=to);
         query=type switch {"standard"=>query.Where(item=>!item.IsSpecialTracking),"minister"=>query.Where(item=>item.IsSpecialTracking&&item.SpecialTrackingType!="provincial"),"provincial"=>query.Where(item=>item.IsSpecialTracking&&item.SpecialTrackingType=="provincial"),_=>query};
-        if(selfId is not null)query=query.Where(work=>work.PublishToAll||work.Assignments.Any(link=>link.NationalId==selfId)||db.GroupMembers.Any(member=>member.NationalId==selfId&&(member.GroupId==work.GroupId||work.GroupAssignments.Any(link=>link.GroupId==member.GroupId))));
+        if(recipientId is not null)query=query.Where(work=>work.PublishToAll||work.Assignments.Any(link=>link.NationalId==recipientId)||db.GroupMembers.Any(member=>member.NationalId==recipientId&&(member.GroupId==work.GroupId||work.GroupAssignments.Any(link=>link.GroupId==member.GroupId))));
         if(meetingFrom.HasValue)query=query.Where(item=>(item.Meeting==null?item.MeetingDate:item.Meeting.Date)>=meetingFrom.Value);
         if(meetingTo.HasValue)query=query.Where(item=>(item.Meeting==null?item.MeetingDate:item.Meeting.Date)<=meetingTo.Value);
         var works=await query.Select(item=>new Work(item.Id,item.Number,item.MeetingDate,item.StartDate,item.DueDate,item.Status,item.UpdatedAt,item.RequiresPeriodicReport,item.ReportFrequency,item.RequiresReportAttachment,item.PublishToAll,item.GroupId){MeetingTitle=item.Meeting==null?"":item.Meeting.Title,SessionDate=item.Meeting==null?item.MeetingDate:item.Meeting.Date}).ToListAsync(ct);
-        var people=await db.Users.AsNoTracking().Where(user=>selfId==null||user.NationalId==selfId).Select(user=>new Person(user.NationalId,user.DisplayName,user.Title==null||user.Title==""?user.OrgPositionDesc??"":user.Title,user.OrganizationUnit??"",user.MinisterLiaisonProvince)).ToDictionaryAsync(person=>person.NationalId,ct);
+        var people=await db.Users.AsNoTracking().Where(user=>recipientId==null||user.NationalId==recipientId).Select(user=>new Person(user.NationalId,user.DisplayName,user.Title==null||user.Title==""?user.OrgPositionDesc??"":user.Title,user.OrganizationUnit??"",user.MinisterLiaisonProvince)).ToDictionaryAsync(person=>person.NationalId,ct);
         var members=await db.GroupMembers.AsNoTracking().Select(member=>new {member.GroupId,member.NationalId}).ToListAsync(ct);
         var groups=await db.Groups.AsNoTracking().ToDictionaryAsync(group=>group.Id,group=>group.Name,ct);
         var assignments=await query.SelectMany(item=>item.Assignments.Select(person=>new {ResolutionId=item.Id,person.NationalId})).ToListAsync(ct);
@@ -157,8 +163,8 @@ static class PerformanceReport
             var ids=groupedPeople[work.Id].Concat(groupIds.SelectMany(id=>groupedMembers[id])).ToHashSet();if(work.PublishToAll)ids.UnionWith(people.Keys);return ids;
         });
         var ids=query.Select(item=>item.Id);
-        var reports=await db.ResolutionReports.AsNoTracking().Where(report=>ids.Contains(report.ResolutionId)&&(selfId==null||report.NationalId==selfId)&&report.Text.Trim()!="").Select(report=>new {report.Id,report.ResolutionId,report.NationalId,report.ReportType,report.PeriodKey,report.SubmittedAt,report.ApprovalStatus}).ToListAsync(ct);
-        var legacy=await db.Progress.AsNoTracking().Where(progress=>ids.Contains(progress.ResolutionId)&&(selfId==null||progress.NationalId==selfId)&&progress.ReportText.Trim()!="").Select(progress=>new {progress.ResolutionId,progress.NationalId,progress.UpdatedAt,progress.ApprovalStatus}).ToListAsync(ct);
+        var reports=await db.ResolutionReports.AsNoTracking().Where(report=>ids.Contains(report.ResolutionId)&&(recipientId==null||report.NationalId==recipientId)&&report.Text.Trim()!="").Select(report=>new {report.Id,report.ResolutionId,report.NationalId,report.ReportType,report.PeriodKey,report.SubmittedAt,report.ApprovalStatus}).ToListAsync(ct);
+        var legacy=await db.Progress.AsNoTracking().Where(progress=>ids.Contains(progress.ResolutionId)&&(recipientId==null||progress.NationalId==recipientId)&&progress.ReportText.Trim()!="").Select(progress=>new {progress.ResolutionId,progress.NationalId,progress.UpdatedAt,progress.ApprovalStatus}).ToListAsync(ct);
         var files=await db.Attachments.AsNoTracking().Where(file=>ids.Contains(file.ResolutionId)).Select(file=>new {file.ResolutionId,file.ResolutionReportId,file.UploadedBy}).ToListAsync(ct);
         var reportFiles=files.Where(file=>file.ResolutionReportId.HasValue).Select(file=>file.ResolutionReportId!.Value).ToHashSet();var legacyFiles=files.Where(file=>!file.ResolutionReportId.HasValue).Select(file=>(file.ResolutionId,file.UploadedBy)).ToHashSet();
         var saved=reports.Select(report=>new Submission(report.Id,report.ResolutionId,report.NationalId,report.ReportType,report.PeriodKey,report.SubmittedAt,report.ApprovalStatus,reportFiles.Contains(report.Id))).ToList();
@@ -176,17 +182,19 @@ static class PerformanceReport
     {
         app.MapGet("/api/reports/performance",Get);
         app.MapGet("/api/reports/performance/me",Self);
+        app.MapGet("/api/reports/performance/trend",PerformanceTrend.Read);
         app.MapGet("/api/reports/performance/export",Export);
         app.MapPut("/api/reports/performance/review",Review);
         app.MapPost("/api/reports/performance/send",PerformanceDelivery.Send);
         app.MapGet("/api/reports/performance/evidence",Evidence);
         app.MapGet("/api/reports/performance/options",async(HttpContext context,AppDb db)=>!AdminAccess.IsAdmin(context.User)?Results.Forbid():Results.Ok(await db.Groups.AsNoTracking().OrderBy(group=>group.Name).Select(group=>new{group.Id,group.Name}).ToListAsync(context.RequestAborted)));
     }
-    public static Task<IResult> Get(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? person,int page=1,string? meetingFrom=null,string? meetingTo=null,string? cohort=null,string? metrics=null) => GetCore(context,db,from,to,type,q,province,unit,status,person,page,meetingFrom:meetingFrom,meetingTo:meetingTo,cohort:cohort,metrics:metrics);
-    public static Task<IResult> Self(HttpContext context,AppDb db,string? from,string? to,int page=1,string? meetingFrom=null,string? meetingTo=null,string? metrics=null) => GetCore(context,db,from,to,"all",null,null,null,null,context.User.FindFirstValue(ClaimTypes.NameIdentifier),page,true,meetingFrom:meetingFrom,meetingTo:meetingTo,metrics:metrics);
+    public static Task<IResult> Get(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? person,int page=1,string? meetingFrom=null,string? meetingTo=null,string? cohort=null,string? metrics=null,bool pendingOnly=false) => GetCore(context,db,from,to,type,q,province,unit,status,person,page,meetingFrom:meetingFrom,meetingTo:meetingTo,cohort:cohort,metrics:metrics,pendingOnly:pendingOnly);
+    public static Task<IResult> Self(HttpContext context,AppDb db,string? from,string? to,int page=1,string? meetingFrom=null,string? meetingTo=null,string? metrics=null,bool pendingOnly=false) => GetCore(context,db,from,to,"all",null,null,null,null,context.User.FindFirstValue(ClaimTypes.NameIdentifier),page,true,meetingFrom:meetingFrom,meetingTo:meetingTo,metrics:metrics,pendingOnly:pendingOnly);
     public static Task<IResult> Export(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? format,string? meetingFrom=null,string? meetingTo=null,string? cohort=null,string? metrics=null) => GetCore(context,db,from,to,type,q,province,unit,status,null,1,false,format=="json"?"json":"xlsx",meetingFrom,meetingTo,cohort,metrics);
-    static async Task<IResult> GetCore(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? person,int page=1,bool self=false,string? export=null,string? meetingFrom=null,string? meetingTo=null,string? cohort=null,string? metrics=null)
+    static async Task<IResult> GetCore(HttpContext context,AppDb db,string? from,string? to,string? type,string? q,string? province,int? unit,string? status,string? person,int page=1,bool self=false,string? export=null,string? meetingFrom=null,string? meetingTo=null,string? cohort=null,string? metrics=null,bool pendingOnly=false)
     {
+        var policy=PerformancePolicy.Current;
         if(self?context.User.Identity?.IsAuthenticated!=true:!AdminAccess.IsAdmin(context.User))return Results.Forbid();
         context.Response.Headers.CacheControl="no-store";
         if(!PerformanceMetrics.TryNormalize(metrics,out var selectedMetrics))return Results.BadRequest(new{error="حداقل یک معیار معتبر برای محاسبه انتخاب کنید."});
@@ -207,21 +215,21 @@ static class PerformanceReport
             (term.Length==0||Normalize(user.DisplayName+" "+user.NationalId+" "+user.Title+" "+user.Unit).Contains(term))&&
             (string.IsNullOrWhiteSpace(province)||Normalize(user.Title+" "+user.Unit+" "+user.Province).Contains(Normalize(province)))&&
             (!unit.HasValue||data.Members.GetValueOrDefault(unit.Value,[]).Contains(user.NationalId)||Normalize(user.Unit)==Normalize(data.Groups.GetValueOrDefault(unit.Value,"\u0001")))).ToList();
-        var cards=candidates.Select(user=>{ct.ThrowIfCancellationRequested();return Evaluate(data,user,selectedMetrics);}).Where(card=>status!="pending-review"||card.PendingReviews>0).Where(card=>status!="overdue"||card.AverageDelay>0).Where(card=>status!="no-data"||card.Obligations==0).OrderByDescending(card=>card.Score).ThenBy(card=>card.DisplayName).ThenBy(card=>card.NationalId).ToList();
+        var cards=candidates.Select(user=>{ct.ThrowIfCancellationRequested();return Evaluate(data,user,selectedMetrics,policy);}).Where(card=>status!="pending-review"||card.PendingReviews>0).Where(card=>status!="overdue"||card.AverageDelay>0).Where(card=>status!="no-data"||card.Obligations==0).OrderByDescending(card=>card.Score).ThenBy(card=>card.DisplayName).ThenBy(card=>card.NationalId).ToList();
         cards=RankCards(cards);
         var summary=new{users=cards.Count,provisionalUsers=cards.Count(card=>card.Provisional),assessed=cards.Count(card=>card.Score.HasValue),averageScore=cards.Any(card=>card.Score.HasValue)?Math.Round(cards.Where(card=>card.Score.HasValue).Average(card=>card.Score!.Value),1):(double?)null,pendingReviews=cards.Sum(card=>card.PendingReviews),overdueUsers=cards.Count(card=>card.AverageDelay>0),averageCoverage=cards.Count==0?0:Math.Round(cards.Average(card=>card.Coverage),1),scoreBands=new[]{new{label="کمتر از ۵۰",count=cards.Count(card=>card.Score<50)},new{label="۵۰ تا ۶۹",count=cards.Count(card=>card.Score>=50&&card.Score<70)},new{label="۷۰ تا ۸۴",count=cards.Count(card=>card.Score>=70&&card.Score<85)},new{label="۸۵ تا ۱۰۰",count=cards.Count(card=>card.Score>=85)},new{label="بدون امتیاز",count=cards.Count(card=>card.Score==null)}}};
-        if(export=="xlsx")return Results.File(PerformanceSpreadsheet.Create(cards,start,end,meetingStart,meetingEnd,cohort,selectedMetrics),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","performance.xlsx");
+        if(export=="xlsx")return Results.File(PerformanceSpreadsheet.Create(cards,start,end,meetingStart,meetingEnd,cohort,selectedMetrics,policy),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","performance.xlsx");
         page=Math.Max(1,page);
         if(!string.IsNullOrWhiteSpace(person))
         {
             var user=candidates.FirstOrDefault(user=>user.NationalId==person);if(user is null)return Results.NotFound(new{error="در محدودهٔ انتخاب‌شده مصوبه‌ای برای این فرد ثبت نشده است."});
-            var rows=Obligations(data,person).OrderByDescending(row=>row.Latest is not null&&row.Review is null).ThenByDescending(row=>row.DelayDays).ThenBy(row=>row.DueDate).ToList();
+            var rows=Obligations(data,person).Where(row=>!pendingOnly||row.Latest is null).OrderByDescending(row=>row.Latest is not null&&row.Review is null).ThenByDescending(row=>row.DelayDays).ThenBy(row=>row.DueDate).ToList();
             var selected=rows.Skip((page-1)*50).Take(50).ToList();var workIds=selected.Select(row=>row.Work.Id).ToList();
             var titles=await db.Resolutions.AsNoTracking().Where(work=>workIds.Contains(work.Id)).ToDictionaryAsync(work=>work.Id,work=>work.Text,ct);
             var delegated=data.ByReporter[person].Where(report=>!data.Recipients[report.ResolutionId].Contains(person)&&Day(report.SubmittedAt)>=start&&Day(report.SubmittedAt)<=end).OrderByDescending(report=>report.SubmittedAt).Take(50).Select(report=>new{resolutionId=report.ResolutionId,number=data.Works.First(work=>work.Id==report.ResolutionId).Number,reportId=report.Id,submittedAt=report.SubmittedAt,quality=data.Reviews.GetValueOrDefault(report.Key),canReview=context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person});
-            return Results.Ok(new{from=start,to=end,cohort,metrics=selectedMetrics,meetingFrom=meetingStart,meetingTo=meetingEnd,card=cards.FirstOrDefault(card=>card.NationalId==person)??Evaluate(data,user,selectedMetrics),total=rows.Count,page,delegated,deliveries=self?Array.Empty<object>(): (object)await PerformanceDelivery.History(db,context.User,person,ct),items=selected.Select(row=>new{resolutionId=row.Work.Id,row.Work.Number,meetingDate=row.Work.SessionDate??row.Work.MeetingDate,meetingTitle=row.Work.MeetingTitle,text=titles.GetValueOrDefault(row.Work.Id,""),row.PeriodKey,row.DueDate,row.DelayDays,reportType=row.Latest?.Type,hasReport=row.Latest is not null,onTime=row.First is not null&&Day(row.First.SubmittedAt)<=row.DueDate,reportId=row.Latest?.Id,submittedAt=row.Latest?.SubmittedAt,requiredAttachment=row.Work.RequiresFile,hasFiles=row.Latest?.HasFiles,quality=row.Review,canReview=!self&&row.Latest is not null&&context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person})});
+            return Results.Ok(new{from=start,to=end,cohort,metrics=selectedMetrics,policy,meetingFrom=meetingStart,meetingTo=meetingEnd,card=cards.FirstOrDefault(card=>card.NationalId==person)??Evaluate(data,user,selectedMetrics,policy),total=rows.Count,page,pendingOnly,delegated,deliveries=self?Array.Empty<object>(): (object)await PerformanceDelivery.History(db,context.User,person,ct),items=selected.Select(row=>new{resolutionId=row.Work.Id,row.Work.Number,meetingDate=row.Work.SessionDate??row.Work.MeetingDate,meetingTitle=row.Work.MeetingTitle,text=titles.GetValueOrDefault(row.Work.Id,""),row.PeriodKey,row.DueDate,row.DelayDays,reportType=row.Latest?.Type,hasReport=row.Latest is not null,onTime=row.First is not null&&Day(row.First.SubmittedAt)<=row.DueDate,reportId=row.Latest?.Id,submittedAt=row.Latest?.SubmittedAt,requiredAttachment=row.Work.RequiresFile,hasFiles=row.Latest?.HasFiles,quality=row.Review,canReview=!self&&row.Latest is not null&&context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person})});
         }
-        return Results.Ok(new{from=start,to=end,cohort,metrics=selectedMetrics,meetingFrom=meetingStart,meetingTo=meetingEnd,summary,total=cards.Count,page,topFive=TopLeaders(cards).Select(card=>new{card.NationalId,card.DisplayName,card.Title,card.Unit,card.Score,card.Rank}),items=export=="json"?cards:cards.Skip((page-1)*50).Take(50)});
+        return Results.Ok(new{from=start,to=end,cohort,metrics=selectedMetrics,policy,meetingFrom=meetingStart,meetingTo=meetingEnd,summary,total=cards.Count,page,topFive=TopLeaders(cards).Select(card=>new{card.NationalId,card.DisplayName,card.Title,card.Unit,card.Score,card.Rank}),items=export=="json"?cards:cards.Skip((page-1)*50).Take(50)});
     }
     public static async Task<IResult> Evidence(HttpContext context,AppDb db,int resolutionId,string nationalId,int? reportId)
     {
@@ -268,5 +276,6 @@ static class PerformanceReport
         await db.SaveChangesAsync(ct);return Results.Ok(quality);
     }
 }
+
 
 

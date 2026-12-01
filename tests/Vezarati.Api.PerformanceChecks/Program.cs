@@ -263,6 +263,32 @@ using(var subjectDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDa
  subjectWork.Subject="";await subjectDb.SaveChangesAsync();subjectDb.ChangeTracker.Clear();subjectWork=await subjectDb.Resolutions.SingleAsync();Check(subjectWork.Subject==""&&subjectWork.Priority=="آنی"&&subjectWork.Province=="فارس","Clearing optional subject damaged metadata");
  Check((await AdminAccess.CanRequest(new DefaultHttpContext{Request={Path="/api/settings/resolution-subjects",Method="GET"},User=Context(AdminAccess.Council).User},subjectDb)),"Scoped admin cannot load subjects");
 }
+var onboarding=PerformancePolicy.ForDate(new(2026,12,2));
+Check(onboarding.Onboarding&&onboarding.TimeWeight==0&&onboarding.ResponseWeight==60&&onboarding.QualityWeight==40,"Wrong onboarding weights");
+Check(PerformancePolicy.ForDate(new(2027,2,1)).Onboarding&&!PerformancePolicy.ForDate(new(2027,2,2)).Onboarding&&!PerformancePolicy.ForDate(new(2026,12,1)).Onboarding,"Onboarding date boundary or period restart");
+var gentle=PerformanceReport.Evaluate(snapshot,snapshot.People["a"],policy:onboarding);
+Check(gentle.Score>PerformanceReport.Evaluate(snapshot,snapshot.People["a"]).Score&&!gentle.ScoreParts.Any(part=>part.Key=="time"),"Onboarding still penalizes late reports");
+Check(Math.Abs(gentle.ScoreParts.Sum(part=>part.Weight)-100)<0.2&&Math.Abs(gentle.ScoreParts.Sum(part=>part.Points)-gentle.Score!.Value)<0.11,"Score breakdown disagrees with score");
+var noResponseSnapshot=new PerformanceReport.Snapshot(snapshot.People,snapshot.Works,snapshot.Recipients,[],[],snapshot.From,snapshot.To,snapshot.Members,snapshot.Groups);
+Check(PerformanceReport.Evaluate(noResponseSnapshot,snapshot.People["a"],policy:onboarding).Score==0,"Onboarding invents points without a response");
+using(var trendDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options,NullLogger<AppDb>.Instance))
+{
+ trendDb.Users.AddRange(new AppUser{NationalId="a",DisplayName="الف"},new AppUser{NationalId="other",DisplayName="دیگری"});
+ trendDb.Resolutions.AddRange(new Resolution{Id=1,SourceKey="trend-before",Number="1",MeetingDate=new(2026,1,1),DueDate=new(2026,1,10),Assignments=[new ResolutionAssignment{NationalId="a"}]},new Resolution{Id=2,SourceKey="trend-current",Number="2",MeetingDate=new(2026,1,16),DueDate=new(2026,1,25),Assignments=[new ResolutionAssignment{NationalId="a"}]});
+ trendDb.ResolutionReports.AddRange(new ResolutionReport{ResolutionId=1,NationalId="a",Text="پاسخ دیرتر",SubmittedAt=At(20),ReportType="completion",PeriodKey="completion:1",ApprovalStatus="approved"},new ResolutionReport{ResolutionId=2,NationalId="a",Text="پاسخ به‌موقع",SubmittedAt=At(25),ReportType="completion",PeriodKey="completion:2",ApprovalStatus="approved"});await trendDb.SaveChangesAsync();
+ var trend=Value(await PerformanceTrend.Read(Context(),trendDb,"a","2026-01-16","2026-01-30",null,"response",null,null,null));
+ Check(trend.GetProperty("previousFrom").GetString()=="2026-01-01"&&trend.GetProperty("previousTo").GetString()=="2026-01-15","Comparison windows overlap or differ in length");
+ Check(trend.GetProperty("previous").GetProperty("score").GetDouble()==0&&trend.GetProperty("current").GetProperty("score").GetDouble()==100&&trend.GetProperty("delta").GetDouble()==100,"Late submissions leaked into prior-period score");
+ Check((await PerformanceTrend.Read(Context("کاربر","other"),trendDb,"a","2026-01-16","2026-01-30",null,null,null,null,null)).GetType().Name=="ForbidHttpResult","User can read another user's trend");
+ Check((await PerformanceTrend.Read(Context(AdminAccess.Minister,"scoped-admin"),trendDb,"a","2026-01-16","2026-01-30",null,null,null,null,null)).GetType().Name.StartsWith("NotFound"),"Scoped admin trend bypassed scope");
+ var missingBaseline=Value(await PerformanceTrend.Read(Context(),trendDb,"a","2026-01-01","2026-01-15",null,null,null,null,null));Check(missingBaseline.GetProperty("delta").ValueKind==JsonValueKind.Null,"Missing baseline treated as zero");
+ var ownPending=Value(await PerformanceReport.Self(Context("کاربر","a"),trendDb,"2026-01-01","2026-01-30",pendingOnly:true));Check(ownPending.GetProperty("total").GetInt32()==0,"Personal pending filter includes answered resolutions");
+ trendDb.Resolutions.Add(new Resolution{Id=3,SourceKey="trend-pending",Number="3",MeetingDate=new(2026,1,16),DueDate=new(2026,1,26),Assignments=[new ResolutionAssignment{NationalId="a"}]});await trendDb.SaveChangesAsync();
+ var pendingDetail=Value(await PerformanceReport.Get(Context(),trendDb,"2026-01-01","2026-01-31",null,null,null,null,null,"a",pendingOnly:true));
+ Check(pendingDetail.GetProperty("total").GetInt32()==1&&pendingDetail.GetProperty("items").EnumerateArray().All(item=>!item.GetProperty("hasReport").GetBoolean()),"Pending drilldown contains reported work or omits pending tasks");
+ Check(pendingDetail.GetProperty("card").GetProperty("remainingTasks").GetInt32()==1,"Pending task count missing");
+}
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale delivery, self-only scorecards, all-page XLSX/print exports and chart totals.");
+
 
 
