@@ -180,6 +180,7 @@ static class PerformanceReport
 
     public static void Map(WebApplication app)
     {
+        MinisterBrief.Map(app);
         app.MapGet("/api/reports/performance",Get);
         app.MapGet("/api/reports/performance/me",Self);
         app.MapGet("/api/reports/performance/trend",PerformanceTrend.Read);
@@ -276,6 +277,7 @@ static class PerformanceReport
         await db.SaveChangesAsync(ct);return Results.Ok(quality);
     }
 }
+
 
 
 

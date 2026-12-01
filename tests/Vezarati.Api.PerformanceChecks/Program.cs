@@ -288,6 +288,32 @@ using(var trendDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryData
  Check(pendingDetail.GetProperty("total").GetInt32()==1&&pendingDetail.GetProperty("items").EnumerateArray().All(item=>!item.GetProperty("hasReport").GetBoolean()),"Pending drilldown contains reported work or omits pending tasks");
  Check(pendingDetail.GetProperty("card").GetProperty("remainingTasks").GetInt32()==1,"Pending task count missing");
 }
+using(var briefDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options,NullLogger<AppDb>.Instance))
+{
+ briefDb.Users.AddRange(new AppUser{NationalId="c1",DisplayName="مسئول شورا"},new AppUser{NationalId="c2",DisplayName="مسئول دوم شورا"},new AppUser{NationalId="p1",DisplayName="مسئول استان"});
+ briefDb.Groups.AddRange(new ResolutionGroup{Id=1,Name="شورای معاونین"},new ResolutionGroup{Id=2,Name="مدیران کل استان‌ها"});
+ briefDb.GroupMembers.AddRange(new GroupMember{GroupId=1,NationalId="c1"},new GroupMember{GroupId=1,NationalId="c2"},new GroupMember{GroupId=2,NationalId="p1"});
+ Resolution BriefWork(int id,string[] people,string status="before")=>new(){Id=id,SourceKey="brief-"+id,Number="B"+id,Text="مصوبه آزمایشی "+id,MeetingDate=new(2026,1,1),DueDate=new(2026,1,10),Status=status,Assignments=people.Select(person=>new ResolutionAssignment{NationalId=person}).ToList()};
+ briefDb.Resolutions.AddRange(BriefWork(1,["c1","c2"]),BriefWork(2,["c1"],"completed"),BriefWork(3,["p1"]),BriefWork(4,["c1","p1"]));
+ var futureBrief=BriefWork(5,["c1"]);futureBrief.DueDate=new(2027,1,10);briefDb.Resolutions.Add(futureBrief);
+ var ministerBrief=BriefWork(6,["c1"]);ministerBrief.IsSpecialTracking=true;ministerBrief.SpecialTrackingType="minister";briefDb.Resolutions.Add(ministerBrief);
+ briefDb.ResolutionReports.Add(new ResolutionReport{ResolutionId=1,NationalId="c1",Text="PRIVATE FULL REPORT",ReportType="completion",PeriodKey="completion:brief",ApprovalStatus="approved",SubmittedAt=At(10)});await briefDb.SaveChangesAsync();
+ var options=Value(await MinisterBrief.Options(Context(),briefDb,"2026-01-01","2026-01-31","council","standard",null));
+ Check(options.GetProperty("summary").GetProperty("total").GetInt32()==3&&options.GetProperty("summary").GetProperty("responded").GetInt32()==1&&options.GetProperty("summary").GetProperty("completed").GetInt32()==1,"Brief conflates responses with completed execution or double-counts recipients");
+ Check(!options.GetRawText().Contains("PRIVATE FULL REPORT")&&options.GetProperty("items").EnumerateArray().All(item=>!item.GetProperty("routing").GetString()!.Contains("مسئول استان")),"Brief leaks report bodies or mixes cohorts");
+ var provincial=Value(await MinisterBrief.Options(Context(),briefDb,"2026-01-01","2026-01-31","provinces","all",null));Check(provincial.GetProperty("summary").GetProperty("total").GetInt32()==2&&provincial.GetProperty("items").EnumerateArray().All(item=>!item.GetProperty("routing").GetString()!.Contains("مسئول شورا")),"Provincial brief includes council people");
+ var scoped=Value(await MinisterBrief.Options(Context(AdminAccess.Minister),briefDb,"2026-01-01","2026-01-31","council","all",null));Check(scoped.GetProperty("total").GetInt32()==1&&scoped.GetProperty("items")[0].GetProperty("id").GetInt32()==6,"Brief bypasses admin scope");
+ Check((await MinisterBrief.Options(Context("کاربر","c1"),briefDb,null,null,"council","all",null)).GetType().Name=="ForbidHttpResult","Non-admin read minister brief");
+ var forbiddenBrief=await MinisterBrief.Preview(new("2026-01-01","2026-01-31","council","standard",[new(3,"","")]),Context(),briefDb);Check(forbiddenBrief.GetType().GetProperty("StatusCode")?.GetValue(forbiddenBrief) is 403,"Preview accepts out-of-cohort selection");
+ var tooMany=await MinisterBrief.Preview(new(null,null,"council","all",Enumerable.Range(1,6).Select(id=>new MinisterBrief.Selection(id,"","")).ToList()),Context(),briefDb);Check(tooMany.GetType().Name.StartsWith("BadRequest"),"More than five brief selections accepted");
+ Check((await MinisterBrief.Preview(new(null,null,"council","all",[new(1,new string('x',141),"")]),Context(),briefDb)).GetType().Name.StartsWith("BadRequest"),"Overlong brief notes accepted");
+ Check((await MinisterBrief.Preview(new(null,null,"council","all",[new(1,"",""),new(1,"","")]),Context(),briefDb)).GetType().Name.StartsWith("BadRequest"),"Duplicate selections accepted");
+ Check((await MinisterBrief.Options(Context(),briefDb,"2026-01-31","2026-01-01","council","all",null)).GetType().Name.StartsWith("BadRequest"),"Reversed brief range accepted");
+ var preview=Value(await MinisterBrief.Preview(new("2026-01-01","2026-01-31","council","standard",[new(4,"مانع دوم","تصمیم دوم"),new(1,"مانع اول","تصمیم اول")]),Context(),briefDb));
+ Check(preview.GetProperty("selected")[0].GetProperty("id").GetInt32()==4&&preview.GetProperty("selected")[0].GetProperty("obstacle").GetString()=="مانع دوم"&&preview.GetProperty("summary").GetProperty("total").GetInt32()==3,"Preview loses selection order, notes or all-population summary");
+ Check(await briefDb.Events.CountAsync()==0&&await briefDb.Settings.CountAsync()==0&&await briefDb.BaleMessageQueue.CountAsync()==0,"Preparing brief wrote data or sent messages");
+ var requestContext=Context(AdminAccess.Council);requestContext.Request.Path="/api/reports/performance/minister-brief/preview";requestContext.Request.Method="POST";Check(await AdminAccess.CanRequest(requestContext,briefDb),"Scoped admin middleware blocks brief preview");
+}
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale delivery, self-only scorecards, all-page XLSX/print exports and chart totals.");
 
 

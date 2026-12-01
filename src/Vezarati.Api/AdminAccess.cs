@@ -36,7 +36,7 @@ static class AdminAccess
         if (scope == "council" && (path.StartsWith("/api/meetings") || path.StartsWith("/api/attendance") ||
             (read && (path == "/api/reports" || path.StartsWith("/api/reports/people/"))))) return true;
         if (HttpMethods.IsPost(context.Request.Method) && context.Request.Path.StartsWithSegments("/api/reports/warnings")) return true; // Handler filters resolutions to this admin scope.
-        if (context.Request.Path.StartsWithSegments("/api/reports/performance")) return read || HttpMethods.IsPut(context.Request.Method) || (path=="/api/reports/performance/send"&&HttpMethods.IsPost(context.Request.Method));
+        if (context.Request.Path.StartsWithSegments("/api/reports/performance")) return read || HttpMethods.IsPut(context.Request.Method) || ((path=="/api/reports/performance/send"||path=="/api/reports/performance/minister-brief/preview")&&HttpMethods.IsPost(context.Request.Method));
         if (read && path == "/api/reports/minister-status") return scope is "minister" or "minister-liaison";
         if (read && context.Request.Path.StartsWithSegments("/api/dashboard/status")) return scope == "council";
         if (read && (path == "/api/dashboard/tasks" || path == "/api/dashboard/task-reports")) return scope == "council";
@@ -99,4 +99,5 @@ static class AdminAccess
         finally { context.Request.Body.Position = 0; }
     }
 }
+
 
