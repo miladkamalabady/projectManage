@@ -1191,3 +1191,5 @@
 }
 
 .push-login-reminder{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:12px 0;padding:16px 18px;border:1px solid #e8cf91;border-right:4px solid #d59b28;border-radius:12px;background:#fff9e9;color:#694e1c}.push-login-reminder p{margin:6px 0 0;line-height:1.9;font-size:12px}.push-login-reminder>div:last-child{display:flex;gap:8px;flex-shrink:0}@media(max-width:700px){.push-login-reminder{align-items:stretch;flex-direction:column}}@media print{.push-login-reminder{display:none!important}}
+
+.performance-cohort-filter{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding:14px 18px;margin:12px 0;border:1px solid #d5e5dc;border-radius:12px;background:#f4f9f6;color:#315b48}.performance-cohort-filter legend{padding:0 6px;font-weight:700;color:#315b48}.performance-cohort-filter label{display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:700}.performance-cohort-filter input{accent-color:#338466;width:17px;height:17px}.performance-cohort-filter small{flex-basis:100%;color:#697e73;line-height:1.8}
