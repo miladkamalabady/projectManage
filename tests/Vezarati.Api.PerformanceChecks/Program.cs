@@ -343,6 +343,29 @@ var calendarResolution=new Resolution{MeetingDate=new(2026,1,1),Meeting=new Meet
 Check(calendarResolution.SessionDate==new DateOnly(2026,2,5),"Execution calendar uses stale resolution date after meeting date changed");
 calendarResolution.Meeting=null;Check(calendarResolution.SessionDate==calendarResolution.MeetingDate,"Legacy resolution meeting date fallback missing");
 Check(db.Model.FindEntityType(typeof(Resolution))!.FindProperty(nameof(Resolution.SessionDate)) is null,"Calendar session date unexpectedly requires a schema change");
+using(var reconcileDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options,NullLogger<AppDb>.Instance))
+{
+ reconcileDb.Users.Add(new AppUser{NationalId="a",DisplayName="کاربر شمارش"});
+ Resolution CountWork(int id,DateOnly? due)=>new(){Id=id,SourceKey="reconcile-"+id,Number=id.ToString(),MeetingDate=new(2025,12,1),StartDate=new(2026,1,1),DueDate=due,Assignments=[new ResolutionAssignment{NationalId="a"}]};
+ var reconcileMonthly=CountWork(6,null);reconcileMonthly.RequiresPeriodicReport=true;reconcileMonthly.ReportFrequency="monthly";
+ var weekly=CountWork(7,null);weekly.RequiresPeriodicReport=true;weekly.ReportFrequency="weekly";
+ reconcileDb.Resolutions.AddRange(CountWork(1,new(2026,1,10)),CountWork(2,new(2026,1,20)),CountWork(3,null),CountWork(4,new(2026,2,10)),CountWork(5,new(2025,12,20)),reconcileMonthly,weekly);
+ reconcileDb.ResolutionReports.AddRange(new ResolutionReport{ResolutionId=1,NationalId="a",Text="پاسخ در بازه",ReportType="completion",PeriodKey="completion:1",SubmittedAt=At(10),ApprovalStatus="approved"},new ResolutionReport{ResolutionId=3,NationalId="a",Text="پاسخ بدون سررسید",ReportType="completion",PeriodKey="completion:3",SubmittedAt=At(12),ApprovalStatus="approved"},new ResolutionReport{ResolutionId=7,NationalId="a",Text="پاسخ دوره‌ای",ReportType="periodic",PeriodKey="weekly:2026-01-08",SubmittedAt=At(8),ApprovalStatus="approved"});await reconcileDb.SaveChangesAsync();
+ var narrow=await PerformanceReport.Read(reconcileDb,Context().User,new(2026,1,1),new(2026,1,31),null,CancellationToken.None);var narrowCounts=PerformanceReport.Evaluate(narrow,narrow.People["a"]);
+ Check(narrowCounts.TaskCount==7&&narrowCounts.AssessedTasks==3&&narrowCounts.ExcludedTasks==4&&narrowCounts.RespondedTasks==2&&narrowCounts.RemainingTasks==1,"Assignment/assessed/excluded partitions disagree");
+ Check(narrowCounts.ExclusionReasons.Sum(reason=>reason.Count)==4&&narrowCounts.ExclusionReasons.Single(reason=>reason.Key=="no-deadline").Count==1,"Undated periodic work was wrongly excluded or reason counts overlap");
+ var broad=await PerformanceReport.Read(reconcileDb,Context().User,new(2025,12,1),new(2026,3,31),null,CancellationToken.None);var broadCounts=PerformanceReport.Evaluate(broad,broad.People["a"]);
+ Check(broadCounts.TaskCount==7&&broadCounts.AssessedTasks==6&&broadCounts.ExcludedTasks==1,"Widening dates should include dated work but not undated nonperiodic work");
+ foreach(var counts in new[]{narrowCounts,broadCounts})Check(counts.TaskCount==counts.AssessedTasks+counts.ExcludedTasks&&counts.AssessedTasks==counts.RespondedTasks+counts.RemainingTasks,"Summary arithmetic does not reconcile with assignments");
+ var omitted=Value(await PerformanceReport.Get(Context(),reconcileDb,"2026-01-01","2026-01-31",null,null,null,null,null,"a",excludedOnly:true));
+ Check(omitted.GetProperty("total").GetInt32()==4&&omitted.GetProperty("excludedItems").GetArrayLength()==4,"Excluded detail count differs from summary");
+ var undated=omitted.GetProperty("excludedItems").EnumerateArray().Single(item=>item.GetProperty("resolutionId").GetInt32()==3);Check(undated.GetProperty("reason").GetString()=="بدون سررسید"&&undated.GetProperty("hasReport").GetBoolean(),"Previously submitted report shown as missing in excluded work");
+ var ownExcluded=Value(await PerformanceReport.Self(Context("کاربر","a"),reconcileDb,"2026-01-01","2026-01-31",excludedOnly:true));Check(ownExcluded.GetProperty("total").GetInt32()==4,"Own excluded list differs from admin");
+ Check((await PerformanceReport.Get(Context(AdminAccess.Minister),reconcileDb,"2026-01-01","2026-01-31",null,null,null,null,null,"a",excludedOnly:true)).GetType().Name.StartsWith("NotFound"),"Excluded detail bypasses admin scope");
+ Check((await PerformanceReport.Self(Context("کاربر","a"),reconcileDb,"2026-01-01","2026-01-31",pendingOnly:true,excludedOnly:true)).GetType().Name.StartsWith("BadRequest"),"Contradictory task views accepted");
+ for(var index=10;index<65;index++)reconcileDb.Resolutions.Add(CountWork(index,null));await reconcileDb.SaveChangesAsync();
+ var excludedPage2=Value(await PerformanceReport.Get(Context(),reconcileDb,"2026-01-01","2026-01-31",null,null,null,null,null,"a",page:2,excludedOnly:true));Check(excludedPage2.GetProperty("total").GetInt32()==59&&excludedPage2.GetProperty("excludedItems").GetArrayLength()==9,"Excluded drilldown lost pages");
+}
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale delivery, self-only scorecards, all-page XLSX/print exports and chart totals.");
 
 

@@ -62,6 +62,8 @@ static class PerformanceDelivery
         if(meetingStart.HasValue||meetingEnd.HasValue)text+="\nتاریخ جلسه: "+(meetingStart.HasValue?JalaliDate.FromGregorian(meetingStart.Value):"بدون محدودیت شروع")+" تا "+(meetingEnd.HasValue?JalaliDate.FromGregorian(meetingEnd.Value):"بدون محدودیت پایان");
         if(!string.IsNullOrEmpty(request.Cohort))text+="\nگروه کاربران: "+PerformanceCohorts.Label(request.Cohort);
         text+="\nمعیارهای محاسبه: "+PerformanceMetrics.Label(metrics)+"\n"+policy.Description;
+        text+="\nقابل ارزیابی: "+card.AssessedTasks+" · خارج از محاسبه: "+card.ExcludedTasks;
+        if(card.ExclusionReasons.Count>0)text+="\nعلت خروج: "+string.Join("؛ ",card.ExclusionReasons.Select(reason=>reason.Label+": "+reason.Count));
         text+="\nمصوبات دارای تعهد: "+card.AssessedTasks+" · پاسخ‌داده: "+card.RespondedTasks+" · بدون پاسخ: "+card.RemainingTasks;
         var queue=new BaleQueuedMessage{NationalId=request.NationalId,Mobile=mobile,Text=text,Status="pending",CreatedAtUnixMs=now.ToUnixTimeMilliseconds(),NextAttemptAtUnixMs=now.ToUnixTimeMilliseconds()};
         var browserPushQueued=await db.BrowserPushSubscriptions.AsNoTracking().AnyAsync(sub=>sub.NationalId==request.NationalId,ct);
