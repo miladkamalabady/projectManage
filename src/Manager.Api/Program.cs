@@ -5,6 +5,9 @@ using System.Globalization;
 var b = WebApplication.CreateBuilder(args);
 var connection = b.Configuration.GetConnectionString("Manager");
 if (string.IsNullOrWhiteSpace(connection)) throw new InvalidOperationException("Set ConnectionStrings__Manager.");
+var sql = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connection);
+if (!string.Equals(sql.InitialCatalog, "ManagerStandalone", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrEmpty(sql.AttachDBFilename))
+    throw new InvalidOperationException("The Manager API requires the dedicated ManagerStandalone database.");
 var adminGroup = b.Configuration["Manager:AdminGroup"];
 if (string.IsNullOrWhiteSpace(adminGroup)) throw new InvalidOperationException("Set Manager__AdminGroup.");
 b.Services.AddDbContext<ManagerDb>(o => o.UseSqlServer(connection));
@@ -69,7 +72,15 @@ api.MapPost("/meetings",async(MeetingInput i,ManagerDb db)=>{
  var m=new Meeting{Title=i.Title,Date=i.Date,Resolution=i.Resolution??""};db.Meetings.Add(m);await db.SaveChangesAsync();return Results.Ok(m);
 }).RequireAuthorization("Admin");
 app.MapFallbackToFile("index.html").RequireAuthorization();
-if(args.Contains("--init-db")) { using var scope=app.Services.CreateScope(); await scope.ServiceProvider.GetRequiredService<ManagerDb>().Database.EnsureCreatedAsync(); return; }
+if(args.Contains("--init-db")) { using var scope=app.Services.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<ManagerDb>();
+ if (!await db.Database.EnsureCreatedAsync()) {
+   await db.Projects.AsNoTracking().Take(1).ToListAsync();
+   await db.Tasks.AsNoTracking().Take(1).ToListAsync();
+   await db.Activities.AsNoTracking().Take(1).ToListAsync();
+   await db.Meetings.AsNoTracking().Take(1).ToListAsync();
+ }
+ Console.WriteLine("ManagerStandalone database ready.");
+ return; }
 app.Run();
 static bool Valid(TaskInput i)=> !string.IsNullOrWhiteSpace(i.Title)&&!string.IsNullOrWhiteSpace(i.Owner)&&i.Progress>=0&&i.Progress<=100&&(!i.StartDate.HasValue||!i.Deadline.HasValue||i.StartDate<=i.Deadline)&&(!i.ExecutionDate.HasValue||i.ExecutionDate.Value.Date<=DateTime.UtcNow.Date);
 static void Apply(WorkTask t,TaskInput i){t.Title=i.Title.Trim();t.Owner=i.Owner.Trim();t.Description=i.Description??"";t.StartDate=i.StartDate;t.Deadline=i.Deadline;t.ExecutionDate=i.ExecutionDate;t.Progress=i.Progress;}
