@@ -16,6 +16,7 @@ public sealed class Resolution
     public string ProvincialPoleName { get; set; } = "";
     [JsonIgnore] public Meeting? Meeting { get; set; }
     [NotMapped] public string MeetingTitle { get; set; } = "";
+    [NotMapped] public DateOnly SessionDate => Meeting?.Date ?? MeetingDate;
     [NotMapped] public bool HasSubmittedReport { get; set; }
     public DateOnly MeetingDate { get; set; }
     public string MeetingDateJalali { get; set; } = "";
@@ -1538,4 +1539,5 @@ public sealed class BrowserPushQueueService(IServiceScopeFactory scopeFactory, I
         }
     }
 }
+
 

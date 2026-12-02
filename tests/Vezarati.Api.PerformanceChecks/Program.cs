@@ -339,6 +339,10 @@ using(var searchDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDat
  }
  var filteredExport=Value(await PerformanceReport.Export(Context(),searchDb,"2026-01-01","2026-01-31",null,"کریمی یاسر",null,null,null,"json",cohort:"council"));Check(filteredExport.GetProperty("total").GetInt32()==1&&filteredExport.GetProperty("items").GetArrayLength()==1,"Filtered all-page export ignores normalized search");
 }
+var calendarResolution=new Resolution{MeetingDate=new(2026,1,1),Meeting=new Meeting{Date=new(2026,2,5)}};
+Check(calendarResolution.SessionDate==new DateOnly(2026,2,5),"Execution calendar uses stale resolution date after meeting date changed");
+calendarResolution.Meeting=null;Check(calendarResolution.SessionDate==calendarResolution.MeetingDate,"Legacy resolution meeting date fallback missing");
+Check(db.Model.FindEntityType(typeof(Resolution))!.FindProperty(nameof(Resolution.SessionDate)) is null,"Calendar session date unexpectedly requires a schema change");
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale delivery, self-only scorecards, all-page XLSX/print exports and chart totals.");
 
 
