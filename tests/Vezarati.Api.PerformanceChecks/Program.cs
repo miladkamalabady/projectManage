@@ -314,6 +314,31 @@ using(var briefDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryData
  Check(await briefDb.Events.CountAsync()==0&&await briefDb.Settings.CountAsync()==0&&await briefDb.BaleMessageQueue.CountAsync()==0,"Preparing brief wrote data or sent messages");
  var requestContext=Context(AdminAccess.Council);requestContext.Request.Path="/api/reports/performance/minister-brief/preview";requestContext.Request.Method="POST";Check(await AdminAccess.CanRequest(requestContext,briefDb),"Scoped admin middleware blocks brief preview");
 }
+using(var searchDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options,NullLogger<AppDb>.Instance))
+{
+ searchDb.Groups.AddRange(new ResolutionGroup{Id=1,Name="شورای معاونین"},new ResolutionGroup{Id=2,Name="مدیران کل استان‌ها"});
+ for(var index=0;index<70;index++){
+  var nationalId="004420"+index.ToString("D4");searchDb.Users.Add(new AppUser{NationalId=nationalId,DisplayName=index==69?"ياسر   كريمي":"A"+index.ToString("D3"),Title="مدیر واحد کرمانی"});searchDb.GroupMembers.Add(new GroupMember{GroupId=1,NationalId=nationalId});
+ }
+ for(var index=0;index<10;index++){var id="province-"+index;searchDb.Users.Add(new AppUser{NationalId=id,DisplayName="استانی "+index});searchDb.GroupMembers.Add(new GroupMember{GroupId=2,NationalId=id});}
+ searchDb.Resolutions.AddRange(new Resolution{Id=1,SourceKey="search-council",Number="1",MeetingDate=start,DueDate=end,GroupId=1},new Resolution{Id=2,SourceKey="search-province",Number="2",MeetingDate=start,DueDate=end,GroupId=2});await searchDb.SaveChangesAsync();
+ var firstSearchPage=Value(await PerformanceReport.Get(Context(),searchDb,"2026-01-01","2026-01-31",null,null,null,null,null,null,cohort:"council"));
+ var nextSearchPage=Value(await PerformanceReport.Get(Context(),searchDb,"2026-01-01","2026-01-31",null,null,null,null,null,null,page:2,cohort:"council"));
+ Check(firstSearchPage.GetProperty("total").GetInt32()==70&&firstSearchPage.GetProperty("items").GetArrayLength()==50&&nextSearchPage.GetProperty("items").GetArrayLength()==20,"Cohort pagination fixture lost people");
+ Check(!firstSearchPage.GetProperty("items").EnumerateArray().Any(item=>item.GetProperty("nationalId").GetString()=="0044200069"),"Search fixture must be outside first page");
+ var searchContext=Context();var located=Value(await PerformanceReport.Get(searchContext,searchDb,"2026-01-01","2026-01-31",null,"کریمی یاسر",null,null,null,null,cohort:"council"));
+ Check(located.GetProperty("total").GetInt32()==1&&located.GetProperty("items")[0].GetProperty("nationalId").GetString()=="0044200069","Search fails outside first page or for reverse-name / Arabic-letter variants");
+ Check(located.GetProperty("matchingPopulation").GetInt32()==70&&searchContext.Response.Headers["X-Total-Count"]=="1","Search metadata reports page count instead of population");
+ var digitsLocated=Value(await PerformanceReport.Get(Context(),searchDb,"2026-01-01","2026-01-31",null,"٠٠٤٤٢٠٠٠٦٩",null,null,null,null,cohort:"council"));Check(digitsLocated.GetProperty("total").GetInt32()==1,"Arabic digits in national ID search fail");
+ var wrongCohort=Value(await PerformanceReport.Get(Context(),searchDb,"2026-01-01","2026-01-31",null,"استانی",null,null,null,null,cohort:"council"));Check(wrongCohort.GetProperty("total").GetInt32()==0,"Global search mixed cohorts");
+ var exportContext=Context();var completeXlsx=(Microsoft.AspNetCore.Http.HttpResults.FileContentHttpResult)await PerformanceReport.Export(exportContext,searchDb,"2026-01-01","2026-01-31",null,null,null,null,null,"xlsx",cohort:"council");
+ using(var archive=new System.IO.Compression.ZipArchive(new MemoryStream(completeXlsx.FileContents.ToArray())))
+ {
+  using var sheetStream=archive.GetEntry("xl/worksheets/sheet1.xml")!.Open();var sheet=System.Xml.Linq.XDocument.Load(sheetStream);System.Xml.Linq.XNamespace ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+  Check(sheet.Descendants(ns+"row").Count()==72&&sheet.Descendants(ns+"t").Any(item=>item.Value=="0044200069")&&exportContext.Response.Headers["X-Total-Count"]=="70","Excel does not contain every cohort member across pages");
+ }
+ var filteredExport=Value(await PerformanceReport.Export(Context(),searchDb,"2026-01-01","2026-01-31",null,"کریمی یاسر",null,null,null,"json",cohort:"council"));Check(filteredExport.GetProperty("total").GetInt32()==1&&filteredExport.GetProperty("items").GetArrayLength()==1,"Filtered all-page export ignores normalized search");
+}
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale delivery, self-only scorecards, all-page XLSX/print exports and chart totals.");
 
 

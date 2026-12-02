@@ -2402,7 +2402,7 @@ onChange={event=>void changeDirectoryRole(user,event.target.value)}>
 
       {tab === "reports" && isAdmin && <div className={`reports-page reports-tab-${reportMainTab} ${reportsError ? "has-load-error" : ""}`} aria-busy={reportsLoading&&!["special","performance"].includes(reportMainTab)}>{reportsLoading && !["special","performance"].includes(reportMainTab) && <div className="panel reports-loading-notice" role="status"><span className="app-loading-spinner" aria-hidden="true"/><div><b>در حال بارگذاری گزارش‌ها</b><small>صفحه‌های دیگر مستقل از دریافت این گزارش‌ها در دسترس هستند.</small></div></div>}{reportsError && !["special","performance"].includes(reportMainTab) && <div className="panel reports-error-notice" role="alert"><span>{reportsError}</span><button className="secondary" type="button" onClick={()=>{if(reportMainTab==="actions"||reportMainTab==="resolution"||reportMainTab==="provincial"){submissionsFetchStarted.current=false;setSubmissionsLoaded(false);}else{summaryFetchStarted.current=false;setReportsLoaded(false);}setReportsError("");setReportsRetryCount(count=>count+1);}}>تلاش دوباره</button></div>}{["resolution","actions","provincial"].includes(reportMainTab) && <label>اولویت مصوبه<select value={reportPriority} onChange={event=>setReportPriority(event.target.value)}>
 <option value="">همه اولویت‌ها</option><option value="آنی">آنی</option><option value="فوری">فوری</option><option value="عادی">عادی</option>
-</select></label>}{(scopedReportItems.length>0 || reportMainTab==="provincial") && <div className="pagination">
+</select></label>}{reportMainTab!=="performance" && (scopedReportItems.length>0 || reportMainTab==="provincial") && <div className="pagination">
 {scopeLoading&&<span role="status">در حال دریافت مصوبات بخش انتخاب‌شده…</span>}
 {scopeError&&<span role="alert">{scopeError}<button type="button" onClick={()=>setScopeRetry(value=>value+1)}>تلاش دوباره</button></span>}
 {reportMainTab!=="provincial"&&<><button type="button" disabled={scopePage<=1||scopeLoading} onClick={()=>setScopePage(page=>page-1)}>قبلی</button><span>صفحه {scopePage} · {scopedReportItems.length} مصوبه</span><button type="button" disabled={scopeLoading||scopePage*50>=scopedReportItems.length} onClick={()=>setScopePage(page=>page+1)}>بعدی</button></>}
@@ -2848,5 +2848,6 @@ function ResolutionCard({ item, groups, users, viewerId, isAdmin, busy, onStatus
 }
 function formatFileSize(size: number) { return size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))} کیلوبایت` : `${(size / (1024 * 1024)).toFixed(1)} مگابایت`; }
 function Empty() { return <div className="empty"><ClipboardList size={34} /><b>مصوبه‌ای برای نمایش نیست</b><span>مصوبه‌های ارجاع‌شده در این بخش نمایش داده می‌شوند.</span></div>; }
+
 
 
