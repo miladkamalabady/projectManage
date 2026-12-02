@@ -20,7 +20,7 @@ static class PerformanceTrend
         if(string.IsNullOrWhiteSpace(person))return Results.BadRequest();
         if(!PerformanceMetrics.TryNormalize(metrics,out var selected)||!PerformanceCohorts.Valid(cohort)||type is not(null or "" or "all" or "standard" or "minister" or "provincial"))return Results.BadRequest();
         if(!PerformanceReport.TryMeetingRange(from,to,out var start,out var end)||!start.HasValue||!end.HasValue||!PerformanceReport.TryMeetingRange(meetingFrom,meetingTo,out var meetingStart,out var meetingEnd))return Results.BadRequest();
-        var currentEnd=end.Value<ProvincialTrips.CurrentDate?end.Value:ProvincialTrips.CurrentDate;
+        var currentEnd=end.Value;
         if(start>currentEnd)return Results.BadRequest();
         var days=currentEnd.DayNumber-start.Value.DayNumber+1;
         if(start.Value.DayNumber<days)return Results.BadRequest(new{error="بازه قبلی خارج از محدوده تاریخ قابل محاسبه است."});
@@ -36,3 +36,4 @@ static class PerformanceTrend
         return Results.Ok(new{policy,metrics=selected,from=start.Value,to=currentEnd,previousFrom,previousTo,current,previous,delta});
     }
 }
+

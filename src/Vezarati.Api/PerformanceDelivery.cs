@@ -9,17 +9,17 @@ static class PerformanceDelivery
 {
     const string Prefix="performance-delivery:";
     public sealed record SendRequest(string NationalId,string RequestId,string? From=null,string? To=null,string? Type=null,string? MeetingFrom=null,string? MeetingTo=null,string? Cohort=null,string? Metrics=null);
-    public sealed record Audit(string RecipientId,string SenderId,string SenderName,DateOnly From,DateOnly To,string Scope,DateTimeOffset QueuedAt,long QueueId,double? Score,bool Provisional,DateOnly? MeetingFrom=null,DateOnly? MeetingTo=null,string? Cohort=null,string? Metrics=null,string? PolicyMode=null);
+    public sealed record Audit(string RecipientId,string SenderId,string SenderName,DateOnly? From,DateOnly? To,string Scope,DateTimeOffset QueuedAt,long QueueId,double? Score,bool Provisional,DateOnly? MeetingFrom=null,DateOnly? MeetingTo=null,string? Cohort=null,string? Metrics=null,string? PolicyMode=null);
     public static string ScopeLabel(ClaimsPrincipal user,string? type)=>AdminAccess.Scope(user) switch {
         "council"=>"مصوبات شورای معاونین","provincial"=>"مصوبات سفرهای استانی","minister"=>"دستورات ویژه وزیر",
         "minister-liaison"=>"دستورات ویژه وزیر استان "+user.FindFirstValue("minister-province"),
         _=>type switch{"standard"=>"مصوبات شورای معاونین","provincial"=>"مصوبات سفرهای استانی","minister"=>"دستورات ویژه وزیر",_=>"همه انواع مصوبات"}
     };
     static string Number(double? number)=>number.HasValue?number.Value.ToString("0.#",CultureInfo.InvariantCulture):"قابل محاسبه نیست";
-    public static string Message(PerformanceReport.Card card,DateOnly from,DateOnly to,string scope)
+    public static string Message(PerformanceReport.Card card,DateOnly? from,DateOnly? to,string scope)
     {
-        var text="📋 کارنامه عملکرد\n"+card.DisplayName+" گرامی\nبازه موعدها: "+JalaliDate.FromGregorian(from)+" تا "+JalaliDate.FromGregorian(to)+"\nمحدوده: "+scope+
-            "\nوضعیت گزارش‌ها تا زمان تهیه کارنامه؛ شامل ارسال‌های پس از پایان بازه\nمصوبات ارجاعی: "+card.TaskCount+"\nتعهدهای سررسیدشده: "+card.Obligations+"\nگزارش ارسال‌شده: "+card.ValidReports;
+        var text="📋 کارنامه عملکرد\n"+card.DisplayName+" گرامی\nبازه موعدها: "+(from.HasValue?JalaliDate.FromGregorian(from.Value):"بدون محدودیت شروع")+" تا "+(to.HasValue?JalaliDate.FromGregorian(to.Value):"بدون محدودیت پایان")+"\nمحدوده: "+scope+
+            "\nوضعیت گزارش‌ها تا زمان تهیه کارنامه؛ شامل ارسال‌های پس از پایان بازه\nمصوبات ارجاعی: "+card.TaskCount+"\nموارد محاسبه: "+card.Obligations+"\nگزارش ارسال‌شده: "+card.ValidReports;
         text+="\nگزارش دوره‌ای: "+card.PeriodicReports+" · گزارش نهایی: "+card.FinalReports;
         if(card.Score.HasValue)
             text+="\nمیزان پاسخ‌دهی: "+Number(card.Coverage)+"٪\nارسال به‌موقع: "+Number(card.OnTimePercent)+"٪\nمیانگین تأخیر: "+Number(card.AverageDelay)+" روز\nامتیاز: "+Number(card.Score)+" از ۱۰۰";
@@ -35,13 +35,10 @@ static class PerformanceDelivery
         if(string.IsNullOrWhiteSpace(request.NationalId)||!Guid.TryParse(request.RequestId,out var requestId)||request.Type is not(null or "" or "all" or "standard" or "minister" or "provincial"))return Results.BadRequest();
         if(!PerformanceMetrics.TryNormalize(request.Metrics,out var metrics))return Results.BadRequest(new{error="حداقل یک معیار معتبر برای محاسبه انتخاب کنید."});
         if(!PerformanceCohorts.Valid(request.Cohort))return Results.BadRequest(new{error="گروه کاربران معتبر نیست."});
-        var ct=context.RequestAborted;var end=ProvincialTrips.CurrentDate;
-        if(!string.IsNullOrWhiteSpace(request.To)){if(!DateOnly.TryParseExact(request.To,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var parsed))return Results.BadRequest();end=parsed<end?parsed:end;}
-        var start=end.Year>1||end.Month>3?end.AddMonths(-3):DateOnly.MinValue;
-        if(!string.IsNullOrWhiteSpace(request.From)){if(!DateOnly.TryParseExact(request.From,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var parsed))return Results.BadRequest();start=parsed;}
-        if(start>end)return Results.BadRequest(new{error="بازه زمانی معتبر نیست."});
+        var ct=context.RequestAborted;
+        if(!PerformanceReport.TryMeetingRange(request.From,request.To,out var start,out var end))return Results.BadRequest(new{error="بازه زمانی معتبر نیست."});
         if(!PerformanceReport.TryMeetingRange(request.MeetingFrom,request.MeetingTo,out var meetingStart,out var meetingEnd))return Results.BadRequest(new{error="بازهٔ تاریخ جلسه معتبر نیست."});
-        var data=await PerformanceReport.Read(db,context.User,start,end,request.Type,ct,meetingFrom:meetingStart,meetingTo:meetingEnd);
+        var data=await PerformanceReport.ReadRange(db,context.User,start,end,request.Type,ct,meetingFrom:meetingStart,meetingTo:meetingEnd);
         if(!data.People.TryGetValue(request.NationalId,out var person)||!data.ByPerson[request.NationalId].Any())return Results.NotFound(new{error="این کاربر در محدودهٔ انتخاب‌شده مصوبه‌ای ندارد."});
         var cohortMembers=PerformanceCohorts.Members(data,request.Cohort);
         if(cohortMembers is not null&&!cohortMembers.Contains(request.NationalId))return Results.NotFound(new{error="این کاربر عضو گروه انتخاب‌شدهٔ کارنامه نیست."});
@@ -71,7 +68,7 @@ static class PerformanceDelivery
         try
         {
             db.BaleMessageQueue.Add(queue);
-            if(browserPushQueued)db.BrowserPushQueue.Add(new BrowserPushQueueItem{NationalId=request.NationalId,Title="کارنامه عملکرد شما آماده است",Text="ادمین کارنامه عملکرد شما را ارسال کرده است. برای مشاهده وارد سامانه شوید.",Url="/my-performance?from="+start.ToString("yyyy-MM-dd")+"&to="+end.ToString("yyyy-MM-dd")+(meetingStart.HasValue?"&meetingFrom="+meetingStart.Value.ToString("yyyy-MM-dd"):"")+(meetingEnd.HasValue?"&meetingTo="+meetingEnd.Value.ToString("yyyy-MM-dd"):"")+"&metrics="+Uri.EscapeDataString(metrics),Status="pending",CreatedAtUnixMs=now.ToUnixTimeMilliseconds(),NextAttemptAtUnixMs=now.ToUnixTimeMilliseconds()});
+            if(browserPushQueued)db.BrowserPushQueue.Add(new BrowserPushQueueItem{NationalId=request.NationalId,Title="کارنامه عملکرد شما آماده است",Text="ادمین کارنامه عملکرد شما را ارسال کرده است. برای مشاهده وارد سامانه شوید.",Url="/my-performance?from="+(start?.ToString("yyyy-MM-dd")??"")+"&to="+(end?.ToString("yyyy-MM-dd")??"")+(meetingStart.HasValue?"&meetingFrom="+meetingStart.Value.ToString("yyyy-MM-dd"):"")+(meetingEnd.HasValue?"&meetingTo="+meetingEnd.Value.ToString("yyyy-MM-dd"):"")+"&metrics="+Uri.EscapeDataString(metrics),Status="pending",CreatedAtUnixMs=now.ToUnixTimeMilliseconds(),NextAttemptAtUnixMs=now.ToUnixTimeMilliseconds()});
             db.Notifications.Add(new UserNotification{NationalId=request.NationalId,Type="performance-card",DateKey=key,Text=text,CreatedAt=now});
             await db.SaveChangesAsync(ct);
             var audit=new Audit(request.NationalId,senderId,context.User.Identity?.Name??"ادمین",start,end,scope,now,queue.Id,card.Score,card.Provisional,meetingStart,meetingEnd,request.Cohort,metrics,policy.Mode);
