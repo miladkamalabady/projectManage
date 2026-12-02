@@ -1,3 +1,4 @@
+import {performanceFollowupTarget,preparePerformanceResponse} from "./performanceFollowup";
 import ResolutionSubjects, {ResolutionSubjectPicker} from "./ResolutionSubjects";
 import ResolutionWorksheetOutputs from "./ResolutionWorksheetOutputs";
 import PushReminder from "./PushReminder";
@@ -355,6 +356,8 @@ export default function App() {
   const [adminUserQuery, setAdminUserQuery] = useState("");
   const [resolutionPage, setResolutionPage] = useState(1);
   const [wallReportsRequested, setWallReportsRequested] = useState(false);
+  const [performanceFollowupId,setPerformanceFollowupId]=useState<number|null>(()=>performanceFollowupTarget(window.location.pathname,window.location.search));
+  const [myPerformanceRevision,setMyPerformanceRevision]=useState(0);
   const [specialDetailId, setSpecialDetailId] = useState<number | null>(null);
   const [openResolutionReportsId, setOpenResolutionReportsId] = useState<number | null>(null);
   const [resolutionPageSize, setResolutionPageSize] = useState(10);
@@ -578,6 +581,21 @@ export default function App() {
   }
   function requestNewMeeting() { setTab("sessions"); setOpenMeetingRequest(value => value + 1); }
 
+  function openPerformanceFollowup(id:number) {
+    setPerformanceFollowupId(id);
+    const query=new URLSearchParams(window.location.search);query.set("resolution",String(id));query.set("respond","1");
+    window.history.pushState({tab:"my-performance"},"","/my-performance?"+query);
+  }
+  function closePerformanceFollowup() {
+    setPerformanceFollowupId(null);
+    const query=new URLSearchParams(window.location.search);query.delete("resolution");query.delete("respond");
+    window.history.replaceState({tab:"my-performance"},"",window.location.pathname+(query.size?"?"+query:""));
+  }
+  async function submitPerformanceResponse(send:()=>Promise<boolean>) {
+    const saved=await send();
+    if(saved){closePerformanceFollowup();setMyPerformanceRevision(value=>value+1);}
+    return saved;
+  }
   function openWallTask(item: Resolution) {
     if (item.isSpecialTracking) {
       setSpecialDetailId(item.id);
@@ -664,6 +682,7 @@ export default function App() {
   }, []);  useEffect(() => {
     const handlePopState = () => {
       const nextTab = tabForPath(window.location.pathname);
+      setPerformanceFollowupId(performanceFollowupTarget(window.location.pathname,window.location.search));
       if (nextTab !== tab) { skipRoutePush.current = true; setTab(nextTab); }
     };
     window.addEventListener("popstate", handlePopState);
@@ -1004,7 +1023,7 @@ export default function App() {
       if(next){const details=next.querySelector("details");if(details)details.open=true;next.scrollIntoView({behavior:"smooth",block:"start"});}
     }));
   }
-  async function submitCompletionReport(resolutionId: number, files: File[]) {
+  async function submitCompletionReport(resolutionId: number, files: File[], advance=true) {
     const text = (reportDrafts[resolutionId] ?? "").trim();
     if (!text) { setMessage("متن گزارش را وارد کنید."); return false; }
     setBusy(true); setMessage("");
@@ -1021,7 +1040,7 @@ export default function App() {
       setHiddenReportedResolutionIds(current => current.includes(resolutionId) ? current : [...current, resolutionId]);
       setFadingReportedResolutionIds(current => current.filter(id => id !== resolutionId));
       await load();
-      advanceAfterReport(resolutionId);
+      if(advance)advanceAfterReport(resolutionId);
       return true;
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : "ارسال گزارش انجام نشد.");
@@ -1445,7 +1464,7 @@ export default function App() {
     }
     await request("/api/resolutions/" + resolutionId + "/status", "PATCH", { status, ...(nationalId ? { nationalId } : {}) });
   }
-  async function submitPeriodicReport(resolutionId: number, files:File[], periodKey:string) {
+  async function submitPeriodicReport(resolutionId: number, files:File[], periodKey:string, advance=true) {
     const text = periodicDrafts[resolutionId]?.trim();
     if (!text) { setMessage("متن گزارش را بنویسید."); return false; }
     setBusy(true);
@@ -1460,7 +1479,7 @@ export default function App() {
       }
       if(!response.ok)throw Error(result.error||"ارسال گزارش انجام نشد.");
       setHiddenReportedResolutionIds(current=>current.includes(resolutionId)?current:[...current,resolutionId]);
-      setPeriodicDrafts(current=>({...current,[resolutionId]:""}));setMessage(`گزارش ${formatReportPeriod(result.periodKey)} ثبت شد و مصوبه به انتهای فهرست منتقل شد.`);await load();advanceAfterReport(resolutionId);return true;
+      setPeriodicDrafts(current=>({...current,[resolutionId]:""}));setMessage(`گزارش ${formatReportPeriod(result.periodKey)} ثبت شد و مصوبه به انتهای فهرست منتقل شد.`);await load();if(advance)advanceAfterReport(resolutionId);return true;
     }catch(error){setMessage(error instanceof Error?error.message:"ارسال گزارش انجام نشد.");return false;}finally{setBusy(false);}
   }
   async function exportBaleMessages() {
@@ -1940,6 +1959,7 @@ export default function App() {
   const filteredSpecialFollowups = ministerItems.filter(item =>
     (specialFollowupStatusFilter === "all" || specialFollowupStatusOf(item) === specialFollowupStatusFilter)
     && (!ministerTerm || normalizeSearchText(toLatinDigits(`${item.id} ${item.number} ${item.text} ${item.notes} ${resolutionRoutingLabel(item, groups, users)}`)).includes(ministerTerm)));
+  const performanceFollowup=(dashboard?.resolutions??[]).find(item=>item.id===performanceFollowupId&&!item.isArchived&&!item.isCommitteeDraft&&!item.isForInformation);
   const specialDetail = specialItems.find(item => item.id === specialDetailId);
   const overviewResolutions = activeResolutions.filter(item => (!overviewFrom || item.meetingDate >= overviewFrom) && (!overviewTo || item.meetingDate <= overviewTo));
   const overviewSummary = { total: overviewResolutions.length, completed: overviewResolutions.filter(item=>item.status==="completed").length, delayed: overviewResolutions.filter(item=>item.status==="delayed").length, pending: overviewResolutions.filter(item=>item.status==="before"||item.status==="in_progress").length };
@@ -2201,8 +2221,8 @@ export default function App() {
 
 
   const filteredPersonReportTasks = reportTaskSelection ? reportTaskDetails.filter(full=>{const status=full.progress?.find(progress=>progress.nationalId===reportTaskSelection.person.nationalId)?.status||full.status;return reportTaskSelection.status==="all"||(reportTaskSelection.status==="completed"?status==="completed":reportTaskSelection.status==="delayed"?status==="delayed":status==="before"||status==="in_progress");}) : [];
-  function renderResolutionCard(item: Resolution) {
-    return <ResolutionCard key={item.id} busy={busy} sentWarningIds={sentWarningKeys} onSendWarning={nationalIds=>sendResolutionWarnings(item.id,nationalIds)} anchorId={`resolution-${item.id}`} item={item} onOpenReports={() => setWallReportsRequested(true)} submittedReports={reportSubmissions} reportsLoading={reportsLoading} reportsError={reportsError} groups={groups} users={users} viewerId={viewerId} isAdmin={isAdmin} canRespond={authUser?.role==="رابط استانی دستورات ویژه وزیر"&&!item.isForInformation} onStatus={(status,nationalId)=>void updateResolutionStatus(item.id,status,nationalId)} onUpload={file=>uploadAttachment(item.id,file)} eventDraft={eventDrafts[item.id] ?? ""} onEventChange={text=>setEventDrafts(current=>({...current,[item.id]:text}))} onEventSubmit={()=>void addResolutionEvent(item.id)} onReportDraftChange={text=>setReportDrafts(current=>({...current,[item.id]:text}))} reportDraft={reportDrafts[item.id] ?? (isAdmin ? "" : "مصوبه به طور صحیح و در موعد مقرر انجام شد")} submittedFading={fadingReportedResolutionIds.includes(item.id)} onReportSubmit={files=>submitCompletionReport(item.id,files)} periodicDraft={periodicDrafts[item.id] ?? ""} onPeriodicDraftChange={text=>setPeriodicDrafts(current=>({...current,[item.id]:text}))} onPeriodicSubmit={(files,periodKey)=>submitPeriodicReport(item.id,files,periodKey)} onApproveAttachment={(attachmentId,approved)=>void request(`/api/attachments/${attachmentId}/approval`,"PATCH",{nationalId:viewerId,approvedForAll:approved})}/>;
+  function renderResolutionCard(item: Resolution, startInResponse=false) {
+    return <ResolutionCard key={item.id} startInResponse={startInResponse} busy={busy} sentWarningIds={sentWarningKeys} onSendWarning={nationalIds=>sendResolutionWarnings(item.id,nationalIds)} anchorId={`resolution-${item.id}`} item={item} onOpenReports={() => setWallReportsRequested(true)} submittedReports={reportSubmissions} reportsLoading={reportsLoading} reportsError={reportsError} groups={groups} users={users} viewerId={viewerId} isAdmin={isAdmin} canRespond={authUser?.role==="رابط استانی دستورات ویژه وزیر"&&!item.isForInformation} onStatus={(status,nationalId)=>void updateResolutionStatus(item.id,status,nationalId)} onUpload={file=>uploadAttachment(item.id,file)} eventDraft={eventDrafts[item.id] ?? ""} onEventChange={text=>setEventDrafts(current=>({...current,[item.id]:text}))} onEventSubmit={()=>void addResolutionEvent(item.id)} onReportDraftChange={text=>setReportDrafts(current=>({...current,[item.id]:text}))} reportDraft={reportDrafts[item.id] ?? (isAdmin||startInResponse ? "" : "مصوبه به طور صحیح و در موعد مقرر انجام شد")} submittedFading={!startInResponse&&fadingReportedResolutionIds.includes(item.id)} onReportSubmit={files=>startInResponse?submitPerformanceResponse(()=>submitCompletionReport(item.id,files,false)):submitCompletionReport(item.id,files)} periodicDraft={periodicDrafts[item.id] ?? ""} onPeriodicDraftChange={text=>setPeriodicDrafts(current=>({...current,[item.id]:text}))} onPeriodicSubmit={(files,periodKey)=>startInResponse?submitPerformanceResponse(()=>submitPeriodicReport(item.id,files,periodKey,false)):submitPeriodicReport(item.id,files,periodKey)} onApproveAttachment={(attachmentId,approved)=>void request(`/api/attachments/${attachmentId}/approval`,"PATCH",{nationalId:viewerId,approvedForAll:approved})}/>;
   }
   function renderSpecialItems(items: Resolution[], tripTitle = "") {
     if (!items.length) return <p className="report-empty">موردی برای نمایش وجود ندارد.</p>;
@@ -2269,7 +2289,8 @@ export default function App() {
       </div>
       <header className="top"><div><div className="eyebrow">پیگیری مصوبات</div><h1>{tab === "my-performance" ? "کارنامه من" : tab === "wall" ? "پیگیری" : tab === "execution-calendar" ? "تقویم اجرایی" : tab === "assistant" ? "دستیار وظایف" : tab === "resolutions" ? "مصوبات شورای معاونین" : tab === "special-followups" ? "دستورات وزیر" : tab === "provincial-trips" ? "سفرهای استانی وزیر" : tab === "groups" ? "کاربران و گروه‌ها" : tab === "sessions" ? "مدیریت جلسات و حضور و غیاب" : tab === "archive" ? "بایگانی مصوبات" : tab === "notifications" ? "اعلان‌های من" : "گزارش‌های اجرایی"}</h1><p>مصوبات، مسئولیت‌ها و روند اجرای اقدامات</p></div><div className="top-actions"><label className="theme-picker"><Palette size={15}/><span>تم</span><select aria-label="انتخاب تم سامانه" value={theme} onChange={event=>setTheme(event.target.value as "light" | "blue" | "violet" | "dark")}><option value="light">روشن</option><option value="blue">آبی</option><option value="violet">بنفش</option><option value="dark">تیره</option></select></label><div className="font-size-control" aria-label="اندازه نوشته‌ها"><button type="button" className="secondary" aria-label="کوچک کردن نوشته‌ها" disabled={fontScale<=14} onClick={()=>setFontScale(size=>Math.max(14,size-1))}>A−</button><button type="button" className="secondary" aria-label="بزرگ کردن نوشته‌ها" disabled={fontScale>=20} onClick={()=>setFontScale(size=>Math.min(20,size+1))}>A+</button></div><span className="today"><CalendarDays size={16} />{formatDate(today(), gregorianToJalali(today()).replace(/\./g, "/"))}</span>{isAdmin && tab === "special-followups" && <button className="primary" onClick={() => openCreateResolution(undefined,true,"minister")}><Plus size={17}/>ثبت دستور وزیر</button>}{isAdmin && (tab === "wall" || tab === "resolutions") && <button className="primary" onClick={() => openCreateResolution()}><Plus size={17} />افزودن مصوبه شورای معاونین</button>}</div></header>
       <PushReminder key={authUser.nationalId} checked={pushChecked} permission={pushPermission} enabled={pushEnabled} busy={pushBusy} onEnable={()=>void toggleBrowserPush()}/>
-      {tab === "my-performance" && <MyPerformancePage api={fetchApi} formatDate={formatDate} formatDateTime={formatDateTime}/>}
+      {tab === "my-performance" && <MyPerformancePage api={fetchApi} formatDate={formatDate} formatDateTime={formatDateTime} onFollowResolution={openPerformanceFollowup} revision={myPerformanceRevision}/>}
+      {tab==="my-performance"&&performanceFollowupId!==null&&<div className="modal-backdrop performance-response-backdrop" onClick={()=>{if(!busy)closePerformanceFollowup();}}><section className="modal" role="dialog" aria-modal="true" aria-label="پیگیری و پاسخ به مصوبه" onClick={event=>event.stopPropagation()} onKeyDown={event=>{if(event.key==="Escape"&&!busy)closePerformanceFollowup();}}><header className="modal-head"><h2>پیگیری و پاسخ به مصوبه {performanceFollowup?.number??""}</h2><button type="button" className="secondary" disabled={busy} onClick={closePerformanceFollowup}>بازگشت به کارنامه</button></header>{performanceFollowup?renderResolutionCard(performanceFollowup,true):<p role="alert">این مصوبه در کارتابل فعال شما در دسترس نیست؛ ممکن است بایگانی شده یا ارجاع آن تغییر کرده باشد.</p>}</section></div>}
       {tab === "assistant" && <section className="panel assistant-chat-panel">
         <div className="assistant-chat-heading"><span className="assistant-chat-icon"><MessageCircle size={20}/></span><div><h2>دستیار پیگیری وظایف</h2><p>پرسش دربارهٔ مصوبه‌ها، سررسیدها و وضعیت پیگیری‌های در دسترس شما</p></div></div>
         <div className="assistant-chat-notice">دستیار فقط اطلاعاتی را می‌بیند که در کارتابل شما مجاز است. برای ثبت مستقیم گزارش و تأیید یک مصوبهٔ خودتان، بنویسید «مصوبه شماره ۱۲ را تایید کن»؛ گزارش «اقدام انجام شد» ثبت می‌شود. برای پیش‌نویس و پرسش‌های دیگر از دستیار استفاده کنید.</div>
@@ -2772,7 +2793,7 @@ function TaskReportsDialog({ target, revision, onClose }: {
   </div>;
 }
 
-function ResolutionCard({ item, groups, users, viewerId, isAdmin, busy, onStatus, onUpload, eventDraft, onEventChange, onEventSubmit, onApproveAttachment, reportDraft, onReportDraftChange, onReportSubmit, submittedFading, sentWarningIds, onSendWarning, periodicDraft, onPeriodicDraftChange, onPeriodicSubmit, canRespond = false, anchorId, submittedReports = [], reportsLoading, reportsError, onOpenReports }: { canRespond?: boolean; onOpenReports?: () => void; anchorId?: string; submittedReports?: ResolutionReport[]; reportsLoading: boolean; reportsError: string; item: Resolution; groups: Group[]; users: DirectoryUser[]; viewerId: string; isAdmin: boolean; busy: boolean; onStatus: (status: string, nationalId?: string) => void; onUpload: (file: File) => Promise<void>; eventDraft: string; onEventChange: (text: string) => void; onEventSubmit: () => void; onApproveAttachment: (attachmentId: number, approved: boolean) => void; reportDraft: string; onReportDraftChange: (text: string) => void; onReportSubmit: (files: File[]) => Promise<boolean>; submittedFading?: boolean; sentWarningIds: string[]; onSendWarning: (nationalIds: string[]) => Promise<string[]>; periodicDraft: string; onPeriodicDraftChange: (text: string) => void; onPeriodicSubmit: (files: File[], periodKey:string) => Promise<boolean> }) {
+function ResolutionCard({ startInResponse=false, item, groups, users, viewerId, isAdmin, busy, onStatus, onUpload, eventDraft, onEventChange, onEventSubmit, onApproveAttachment, reportDraft, onReportDraftChange, onReportSubmit, submittedFading, sentWarningIds, onSendWarning, periodicDraft, onPeriodicDraftChange, onPeriodicSubmit, canRespond = false, anchorId, submittedReports = [], reportsLoading, reportsError, onOpenReports }: { startInResponse?: boolean; canRespond?: boolean; onOpenReports?: () => void; anchorId?: string; submittedReports?: ResolutionReport[]; reportsLoading: boolean; reportsError: string; item: Resolution; groups: Group[]; users: DirectoryUser[]; viewerId: string; isAdmin: boolean; busy: boolean; onStatus: (status: string, nationalId?: string) => void; onUpload: (file: File) => Promise<void>; eventDraft: string; onEventChange: (text: string) => void; onEventSubmit: () => void; onApproveAttachment: (attachmentId: number, approved: boolean) => void; reportDraft: string; onReportDraftChange: (text: string) => void; onReportSubmit: (files: File[]) => Promise<boolean>; submittedFading?: boolean; sentWarningIds: string[]; onSendWarning: (nationalIds: string[]) => Promise<string[]>; periodicDraft: string; onPeriodicDraftChange: (text: string) => void; onPeriodicSubmit: (files: File[], periodKey:string) => Promise<boolean> }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [progressFilter, setProgressFilter] = useState<"pending" | "completed">("pending");
   const [warningSelection, setWarningSelection] = useState<string[]>([]);
@@ -2781,7 +2802,9 @@ function ResolutionCard({ item, groups, users, viewerId, isAdmin, busy, onStatus
   const [uploading, setUploading] = useState(false);
   const [reportFiles, setReportFiles] = useState<File[]>([]);
   const [periodicFiles,setPeriodicFiles]=useState<File[]>([]);
-  const [periodKey,setPeriodKey]=useState(''),[reportDetailsOpen,setReportDetailsOpen]=useState(false),[periodRevision,setPeriodRevision]=useState(0);
+  const [periodKey,setPeriodKey]=useState(''),[reportDetailsOpen,setReportDetailsOpen]=useState(startInResponse),[periodRevision,setPeriodRevision]=useState(0);
+  const responseCardRef=useRef<HTMLElement>(null);
+  useEffect(()=>{if(!startInResponse||item.status==="cancelled"||item.progress?.some(progress=>progress.nationalId===viewerId&&progress.status==="rejected"))return;const frame=window.requestAnimationFrame(()=>preparePerformanceResponse(responseCardRef.current,!!item.requiresPeriodicReport));return()=>window.cancelAnimationFrame(frame);},[startInResponse,item.id,viewerId]);
   const visibleAttachments = (item.attachments ?? []).filter(attachment => attachment.resolutionReportId ? isAdmin : isAdmin || attachment.approvedForAll);
   const visibleEvents = (item.events ?? []).filter(entry => isAdmin || /گزارش/u.test(entry.text));
   const reportCoverage=resolutionReportCoverage(item,groups,users,submittedReports);
@@ -2816,8 +2839,8 @@ function ResolutionCard({ item, groups, users, viewerId, isAdmin, busy, onStatus
     }
     return sentIds;
   };
-  return <article id={anchorId} className={"resolution-card" + (submittedFading ? " resolution-card-fade-out" : "")}>
-    <details className="resolution-card-details" onToggle={event=>setReportDetailsOpen(event.currentTarget.open)}>
+  return <article ref={responseCardRef} id={anchorId} className={"resolution-card" + (submittedFading ? " resolution-card-fade-out" : "")}>
+    <details className="resolution-card-details" open={startInResponse||undefined} onToggle={event=>setReportDetailsOpen(event.currentTarget.open)}>
       <summary style={{ cursor: "pointer", listStyle: "none", padding: "4px 0" }}>
         <div className="card-top"><span className="resolution-no">مصوبه {item.number} · شناسه یکتا: {item.id}</span><span className={`status ${item.status}`}>{labels[item.status] || item.status}</span></div>
         <p style={{ margin: "8px 0 4px", fontWeight: 700, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{item.text}</p>
