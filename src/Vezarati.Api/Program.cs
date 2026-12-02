@@ -105,7 +105,7 @@ app.Use(async (context, next) =>
             || (path.StartsWith("/api/resolutions", StringComparison.OrdinalIgnoreCase) &&
                 ((path.Equals("/api/resolutions", StringComparison.OrdinalIgnoreCase) && (HttpMethods.IsPost(context.Request.Method) || HttpMethods.IsDelete(context.Request.Method)))
                  || (path.StartsWith("/api/resolutions/", StringComparison.OrdinalIgnoreCase) &&
-                    (HttpMethods.IsPut(context.Request.Method) || (HttpMethods.IsDelete(context.Request.Method) && !ReportWithdrawal.IsDeleteRequest(context.Request))
+                    (HttpMethods.IsPut(context.Request.Method) || HttpMethods.IsDelete(context.Request.Method)
                      || path.EndsWith("/completion-review", StringComparison.OrdinalIgnoreCase)
                      || path.EndsWith("/archive", StringComparison.OrdinalIgnoreCase)
                      || path.EndsWith("/attachments/approval", StringComparison.OrdinalIgnoreCase)))));
@@ -1384,8 +1384,6 @@ app.MapPost("/api/resolutions/{id:int}/completion-report", async (int id, HttpRe
 
 
 app.MapGet("/api/resolutions/{id:int}/report-periods", PeriodicReportPeriods.Read);
-app.MapGet("/api/resolutions/{id:int}/my-reports", ReportWithdrawal.Read);
-app.MapDelete("/api/resolutions/{id:int}/my-reports/{reportId:int}", (int id,int reportId,HttpContext context,AppDb db,IWebHostEnvironment environment,ILoggerFactory logs) => ReportWithdrawal.Delete(id,reportId,context,db,environment.ContentRootPath,logs.CreateLogger("ReportWithdrawal")));
 
 app.MapPost("/api/resolutions/{id:int}/reports", async (int id, HttpRequest httpRequest, HttpContext context, AppDb db, IWebHostEnvironment environment) =>
 {
@@ -2779,4 +2777,3 @@ sealed class RawUpstreamResult(byte[] body, string? contentType, int statusCode)
         await context.Response.Body.WriteAsync(body, context.RequestAborted);
     }
 }
-

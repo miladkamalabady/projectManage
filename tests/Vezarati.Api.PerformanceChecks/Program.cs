@@ -391,34 +391,6 @@ using(var allDatesDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryD
  var deliveredFutureAll=Value(await PerformanceDelivery.Send(Context(),allDatesDb,new("range-user",Guid.NewGuid().ToString(),todayAll.AddDays(1).ToString("yyyy-MM-dd"),futureAll.ToString("yyyy-MM-dd"))));Check(deliveredFutureAll.GetProperty("queued").GetBoolean(),"Future delivery range rejected");
  var trendFutureAll=Value(await PerformanceTrend.Read(Context(),allDatesDb,"range-user",todayAll.AddDays(1).ToString("yyyy-MM-dd"),futureAll.ToString("yyyy-MM-dd"),null,null,null,null,null));Check(trendFutureAll.GetProperty("to").GetString()==futureAll.ToString("yyyy-MM-dd"),"Trend clips selected future range");
 }
-using(var withdrawalDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDatabase(Guid.NewGuid().ToString()).ConfigureWarnings(w=>w.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options,NullLogger<AppDb>.Instance))
-{
- var withdrawalRequest=new DefaultHttpContext();withdrawalRequest.Request.Method="DELETE";withdrawalRequest.Request.Path="/api/resolutions/1/my-reports/2";Check(ReportWithdrawal.IsDeleteRequest(withdrawalRequest.Request),"Own report deletion still requires admin role");withdrawalRequest.Request.Path="/api/resolutions/1";Check(!ReportWithdrawal.IsDeleteRequest(withdrawalRequest.Request),"Resolution deletion bypasses admin role");withdrawalRequest.Request.Path="/api/resolutions/1/my-reports/2/other";Check(!ReportWithdrawal.IsDeleteRequest(withdrawalRequest.Request),"Overbroad user delete route exemption");
- var withdrawNow=DateTimeOffset.UtcNow;var withdrawRoot=Path.Combine("/workspace/scratch/cb1071b72490/.verify-tmp",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(Path.Combine(withdrawRoot,"data","uploads"));
- Check(ReportWithdrawal.CanDelete("owner",withdrawNow.AddMinutes(-30).AddSeconds(1),"owner",withdrawNow),"Withdrawal blocked before 30 minutes");
- Check(!ReportWithdrawal.CanDelete("owner",withdrawNow.AddMinutes(-30),"owner",withdrawNow)&&!ReportWithdrawal.CanDelete("owner",withdrawNow,"other",withdrawNow)&&!ReportWithdrawal.CanDelete("owner",withdrawNow.AddSeconds(1),"owner",withdrawNow),"Withdrawal boundary, ownership or future timestamp invalid");
- withdrawalDb.Users.AddRange(new AppUser{NationalId="owner",DisplayName="ارسال‌کننده"},new AppUser{NationalId="other",DisplayName="دیگری"});
- withdrawalDb.Resolutions.Add(new Resolution{Id=1,SourceKey="withdraw",Number="1",MeetingDate=ProvincialTrips.CurrentDate.AddDays(-20),StartDate=ProvincialTrips.CurrentDate.AddDays(-20),DueDate=ProvincialTrips.CurrentDate.AddDays(-1),Assignments=[new ResolutionAssignment{NationalId="owner"}]});
- ResolutionReport WithdrawReport(int id,string type,int minutes)=>new(){Id=id,ResolutionId=1,NationalId="owner",UserName="ارسال‌کننده",Text="متن "+id,ReportType=type,PeriodKey=type+":"+id,SubmittedAt=withdrawNow.AddMinutes(-minutes),ApprovalStatus="approved"};
- withdrawalDb.ResolutionReports.AddRange(WithdrawReport(1,"periodic",5),WithdrawReport(2,"completion",20),WithdrawReport(3,"completion",2),WithdrawReport(4,"periodic",31));
- withdrawalDb.Progress.Add(new ResolutionProgress{ResolutionId=1,NationalId="owner",ReportText="متن 3",Status="completed",ApprovalStatus="approved",UpdatedAt=withdrawNow.AddMinutes(-2)});
- withdrawalDb.Attachments.AddRange(new ResolutionAttachment{Id=1,ResolutionId=1,ResolutionReportId=1,StoredName="delete.jpg",UploadedBy="owner"},new ResolutionAttachment{Id=2,ResolutionId=1,ResolutionReportId=4,StoredName="keep.jpg",UploadedBy="owner"});
- withdrawalDb.Settings.Add(new AppSetting{Key="performance-quality:report:1",Value="quality"});await withdrawalDb.SaveChangesAsync();await File.WriteAllTextAsync(Path.Combine(withdrawRoot,"data","uploads","delete.jpg"),"test");
- var ownBefore=Value(await ReportWithdrawal.Read(1,Context("کاربر","owner"),withdrawalDb));Check(ownBefore.GetProperty("total").GetInt32()==4&&ownBefore.GetProperty("items").EnumerateArray().Single(row=>row.GetProperty("id").GetInt32()==4).GetProperty("canDelete").GetBoolean()==false,"Own report history omits reports or allows expired deletion");
- Check(Value(await ReportWithdrawal.Read(1,Context("کاربر","other"),withdrawalDb)).GetProperty("total").GetInt32()==0,"Own report history leaks other users");
- Check((await ReportWithdrawal.Delete(1,1,new DefaultHttpContext(),withdrawalDb,withdrawRoot,NullLogger.Instance)).GetType().Name=="UnauthorizedHttpResult","Anonymous deletion accepted");
- Check((await ReportWithdrawal.Delete(1,1,Context("ادمین","other"),withdrawalDb,withdrawRoot,NullLogger.Instance)).GetType().Name=="NotFound","Admin can delete someone else's report");
- Check((await ReportWithdrawal.Delete(2,1,Context("کاربر","owner"),withdrawalDb,withdrawRoot,NullLogger.Instance)).GetType().Name=="NotFound","Mismatched resolution/report accepted");
- Check((await ReportWithdrawal.Delete(1,4,Context("کاربر","owner"),withdrawalDb,withdrawRoot,NullLogger.Instance)).GetType().Name.StartsWith("Conflict"),"Expired report deleted");
- Check(Value(await ReportWithdrawal.Delete(1,1,Context("کاربر","owner"),withdrawalDb,withdrawRoot,NullLogger.Instance)).GetProperty("deleted").GetBoolean(),"Timely periodic withdrawal failed");
- Check(!await withdrawalDb.Attachments.AnyAsync(file=>file.Id==1)&&await withdrawalDb.Attachments.AnyAsync(file=>file.Id==2)&&!File.Exists(Path.Combine(withdrawRoot,"data","uploads","delete.jpg"))&&!await withdrawalDb.Settings.AnyAsync(setting=>setting.Key=="performance-quality:report:1"),"Report files or quality remain, or unrelated attachment was removed");
- Check((await withdrawalDb.Progress.SingleAsync()).ReportText=="متن 3","Periodic withdrawal overwrote completion");
- await ReportWithdrawal.Delete(1,3,Context("کاربر","owner"),withdrawalDb,withdrawRoot,NullLogger.Instance);Check((await withdrawalDb.Progress.SingleAsync()).ReportText=="متن 2"&&(await withdrawalDb.Progress.SingleAsync()).Status=="completed","Previous completion not restored");
- await ReportWithdrawal.Delete(1,2,Context("کاربر","owner"),withdrawalDb,withdrawRoot,NullLogger.Instance);var afterWithdraw=await withdrawalDb.Progress.SingleAsync();Check(afterWithdraw.ReportText==""&&afterWithdraw.ApprovalStatus=="none"&&afterWithdraw.Status=="delayed","Last completion left ghost report or completed progress");
- Check(await withdrawalDb.Events.CountAsync()==3&&await withdrawalDb.ResolutionReports.CountAsync()==1,"Withdrawal audit missing or expired report removed");
- Check((await ReportWithdrawal.Delete(1,1,Context("کاربر","owner"),withdrawalDb,withdrawRoot,NullLogger.Instance)).GetType().Name=="NotFound","Repeated delete succeeded");
- Directory.Delete(withdrawRoot,true);
-}
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale delivery, self-only scorecards, all-page XLSX/print exports and chart totals.");
 
 
