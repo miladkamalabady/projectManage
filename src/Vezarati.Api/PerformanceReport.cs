@@ -6,7 +6,7 @@ using Vezarati.Api.Models;
 static class PerformanceReport
 {
     const string Prefix = "performance-quality:";
-    public sealed record Person(string NationalId, string DisplayName, string Title, string Unit, string Province);
+    public sealed record Person(string NationalId, string DisplayName, string Title, string Unit, string Province) { public string LastName {get;init;}=""; }
     public sealed record Work(int Id, string Number, DateOnly MeetingDate, DateOnly? StartDate, DateOnly? DueDate, string Status, DateTimeOffset? UpdatedAt,
         bool Periodic, string Frequency, bool RequiresFile, bool PublishToAll, int? GroupId)
     { public string MeetingTitle {get;init;}=""; public DateOnly? SessionDate {get;init;} }
@@ -28,7 +28,7 @@ static class PerformanceReport
     public sealed record Card(string NationalId,string DisplayName,string Title,string Unit,int TaskCount,int Obligations,int ValidReports,int OnTime,
         double Coverage,double OnTimePercent,double AverageDelay,int PendingReviews,double? QualityAverage,int RequiredDocuments,int CompleteDocuments,
         double? Score,bool Provisional,int WithoutDeadline,int DelegatedReports)
-    { public int ExcludedTasks {get;init;} public List<ExclusionReason> ExclusionReasons {get;init;}=[]; public int AssessedTasks {get;init;} public int RespondedTasks {get;init;} public int RemainingTasks {get;init;} public List<ScorePart> ScoreParts {get;init;}=[]; public int? Rank { get; init; } public int PeriodicReports { get; init; } public int FinalReports { get; init; } }
+    { public string LastName {get;init;}=""; public int ExcludedTasks {get;init;} public List<ExclusionReason> ExclusionReasons {get;init;}=[]; public int AssessedTasks {get;init;} public int RespondedTasks {get;init;} public int RemainingTasks {get;init;} public List<ScorePart> ScoreParts {get;init;}=[]; public int? Rank { get; init; } public int PeriodicReports { get; init; } public int FinalReports { get; init; } }
     public sealed record ScorePart(string Key,string Label,double Value,double Weight,double Points);
     public sealed record ExclusionReason(string Key,string Label,int Count);
     public sealed record ExcludedWork(Work Work,string Key,string Reason);
@@ -42,9 +42,11 @@ static class PerformanceReport
             work.Periodic?new ExcludedWork(work,"no-period","دوره قابل ارزیابی در بازه ندارد"):
             new ExcludedWork(work,"no-obligation","فاقد تعهد قابل ارزیابی")).ToList();
     }
+    static string FamilySortKey(Card card) => Normalize(string.IsNullOrWhiteSpace(card.LastName)?Normalize(card.DisplayName).Split(' ',StringSplitOptions.RemoveEmptyEntries).LastOrDefault()??"":card.LastName);
     public static List<Card> RankCards(IEnumerable<Card> cards)
     {
-        var ordered=cards.OrderByDescending(card=>card.Score).ThenBy(card=>card.DisplayName).ThenBy(card=>card.NationalId).ToList();
+        var persian=StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo("fa-IR"),true);
+        var ordered=cards.OrderByDescending(card=>card.Score).ThenBy(card=>FamilySortKey(card),persian).ThenBy(card=>Normalize(card.DisplayName),persian).ThenBy(card=>card.NationalId,StringComparer.Ordinal).ToList();
         int? rank=null; double? previous=null;
         return ordered.Select(card=>{if(card.Score.HasValue && card.Score!=previous)rank=(rank??0)+1;previous=card.Score;return card with{Rank=card.Score.HasValue?rank:null};}).ToList();
     }
@@ -195,7 +197,7 @@ static class PerformanceReport
         var parts=components.Select(item=>new ScorePart(item.Key,item.Label,Math.Round(item.Value,1),Math.Round(item.Weight*100d/totalWeight,1),Math.Round(item.Value*item.Weight/totalWeight,2))).ToList();
         var delegated=data.ByReporter[person.NationalId].Count(report=>!data.Recipients[report.ResolutionId].Contains(person.NationalId)&&Day(report.SubmittedAt)>=data.From&&Day(report.SubmittedAt)<=data.To);
         return new Card(person.NationalId,person.DisplayName,person.Title,person.Unit,works.Count,rows.Count,valid.Count,onTime,Math.Round(coverage,1),Math.Round(timely,1),timed.Count==0?0:Math.Round(timed.Average(row=>row.DelayDays),1),pending,
-            quality.HasValue?Math.Round(quality.Value,1):null,documents.Count,completeDocs,score,pending>0,works.Count(work=>!work.DueDate.HasValue),delegated){AssessedTasks=assessedIds.Count,RespondedTasks=assessedIds.Except(remainingIds).Count(),RemainingTasks=remainingIds.Count,ExcludedTasks=excluded.Count,ExclusionReasons=excluded.GroupBy(item=>new{item.Key,item.Reason}).Select(group=>new ExclusionReason(group.Key.Key,group.Key.Reason,group.Count())).ToList(),ScoreParts=parts,PeriodicReports=valid.Count(row=>row.Latest!.Type=="periodic"),FinalReports=valid.Count(row=>row.Latest!.Type!="periodic")};
+            quality.HasValue?Math.Round(quality.Value,1):null,documents.Count,completeDocs,score,pending>0,works.Count(work=>!work.DueDate.HasValue),delegated){LastName=person.LastName,AssessedTasks=assessedIds.Count,RespondedTasks=assessedIds.Except(remainingIds).Count(),RemainingTasks=remainingIds.Count,ExcludedTasks=excluded.Count,ExclusionReasons=excluded.GroupBy(item=>new{item.Key,item.Reason}).Select(group=>new ExclusionReason(group.Key.Key,group.Key.Reason,group.Count())).ToList(),ScoreParts=parts,PeriodicReports=valid.Count(row=>row.Latest!.Type=="periodic"),FinalReports=valid.Count(row=>row.Latest!.Type!="periodic")};
     }
 
     public static async Task<Snapshot> Read(AppDb db,ClaimsPrincipal user,DateOnly from,DateOnly to,string? type,CancellationToken ct,string? selfId=null,DateOnly? meetingFrom=null,DateOnly? meetingTo=null,string? focusId=null)
@@ -207,7 +209,7 @@ static class PerformanceReport
         if(meetingFrom.HasValue)query=query.Where(item=>(item.Meeting==null?item.MeetingDate:item.Meeting.Date)>=meetingFrom.Value);
         if(meetingTo.HasValue)query=query.Where(item=>(item.Meeting==null?item.MeetingDate:item.Meeting.Date)<=meetingTo.Value);
         var works=await query.Select(item=>new Work(item.Id,item.Number,item.MeetingDate,item.StartDate,item.DueDate,item.Status,item.UpdatedAt,item.RequiresPeriodicReport,item.ReportFrequency,item.RequiresReportAttachment,item.PublishToAll,item.GroupId){MeetingTitle=item.Meeting==null?"":item.Meeting.Title,SessionDate=item.Meeting==null?item.MeetingDate:item.Meeting.Date}).ToListAsync(ct);
-        var people=await db.Users.AsNoTracking().Where(user=>recipientId==null||user.NationalId==recipientId).Select(user=>new Person(user.NationalId,user.DisplayName,user.Title==null||user.Title==""?user.OrgPositionDesc??"":user.Title,user.OrganizationUnit??"",user.MinisterLiaisonProvince)).ToDictionaryAsync(person=>person.NationalId,ct);
+        var people=await db.Users.AsNoTracking().Where(user=>recipientId==null||user.NationalId==recipientId).Select(user=>new Person(user.NationalId,user.DisplayName,user.Title==null||user.Title==""?user.OrgPositionDesc??"":user.Title,user.OrganizationUnit??"",user.MinisterLiaisonProvince){LastName=user.LastName??""}).ToDictionaryAsync(person=>person.NationalId,ct);
         var members=await db.GroupMembers.AsNoTracking().Select(member=>new {member.GroupId,member.NationalId}).ToListAsync(ct);
         var groups=await db.Groups.AsNoTracking().ToDictionaryAsync(group=>group.Id,group=>group.Name,ct);
         var assignments=await query.SelectMany(item=>item.Assignments.Select(person=>new {ResolutionId=item.Id,person.NationalId})).ToListAsync(ct);
@@ -290,7 +292,7 @@ static class PerformanceReport
             var delegated=data.ByReporter[person].Where(report=>!data.Recipients[report.ResolutionId].Contains(person)&&Day(report.SubmittedAt)>=data.From&&Day(report.SubmittedAt)<=data.To).OrderByDescending(report=>report.SubmittedAt).Take(50).Select(report=>new{resolutionId=report.ResolutionId,number=data.Works.First(work=>work.Id==report.ResolutionId).Number,reportId=report.Id,submittedAt=report.SubmittedAt,quality=data.Reviews.GetValueOrDefault(report.Key),canReview=context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person});
             return Results.Ok(new{from=start?.ToString("yyyy-MM-dd")??"",to=end?.ToString("yyyy-MM-dd")??"",cohort,metrics=selectedMetrics,policy,meetingFrom=meetingStart,meetingTo=meetingEnd,card=cards.FirstOrDefault(card=>card.NationalId==person)??Evaluate(data,user,selectedMetrics,policy),total=rows.Count,page,pendingOnly,delegated,deliveries=self?Array.Empty<object>(): (object)await PerformanceDelivery.History(db,context.User,person,ct),items=selected.Select(row=>new{resolutionId=row.Work.Id,row.Work.Number,meetingDate=row.Work.SessionDate??row.Work.MeetingDate,meetingTitle=row.Work.MeetingTitle,text=titles.GetValueOrDefault(row.Work.Id,""),row.PeriodKey,row.DueDate,row.DelayDays,reportType=row.Latest?.Type,hasReport=row.Latest is not null,onTime=row.First is not null&&Day(row.First.SubmittedAt)<=row.DueDate,reportId=row.Latest?.Id,submittedAt=row.Latest?.SubmittedAt,requiredAttachment=row.Work.RequiresFile,hasFiles=row.Latest?.HasFiles,quality=row.Review,canReview=!self&&row.Latest is not null&&context.User.FindFirstValue(ClaimTypes.NameIdentifier)!=person})});
         }
-        return Results.Ok(new{from=start?.ToString("yyyy-MM-dd")??"",to=end?.ToString("yyyy-MM-dd")??"",cohort,metrics=selectedMetrics,policy,meetingFrom=meetingStart,meetingTo=meetingEnd,summary,total=cards.Count,matchingPopulation=status is null or "" or "all"?(int?)candidates.Count:null,page,pageSize=50,topFive=TopLeaders(cards).Select(card=>new{card.NationalId,card.DisplayName,card.Title,card.Unit,card.Score,card.Rank}),items=export=="json"?cards:cards.Skip((page-1)*50).Take(50)});
+        return Results.Ok(new{from=start?.ToString("yyyy-MM-dd")??"",to=end?.ToString("yyyy-MM-dd")??"",cohort,metrics=selectedMetrics,policy,meetingFrom=meetingStart,meetingTo=meetingEnd,summary,total=cards.Count,matchingPopulation=status is null or "" or "all"?(int?)candidates.Count:null,page,pageSize=50,topFive=TopLeaders(cards).Select(card=>new{card.NationalId,card.DisplayName,card.LastName,card.Title,card.Unit,card.Score,card.Rank}),items=export=="json"?cards:cards.Skip((page-1)*50).Take(50)});
     }
     public static async Task<IResult> Evidence(HttpContext context,AppDb db,int resolutionId,string nationalId,int? reportId)
     {

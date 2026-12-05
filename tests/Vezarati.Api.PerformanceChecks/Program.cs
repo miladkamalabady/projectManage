@@ -321,7 +321,7 @@ using(var searchDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDat
 {
  searchDb.Groups.AddRange(new ResolutionGroup{Id=1,Name="شورای معاونین"},new ResolutionGroup{Id=2,Name="مدیران کل استان‌ها"});
  for(var index=0;index<70;index++){
-  var nationalId="004420"+index.ToString("D4");searchDb.Users.Add(new AppUser{NationalId=nationalId,DisplayName=index==69?"ياسر   كريمي":"A"+index.ToString("D3"),Title="مدیر واحد کرمانی"});searchDb.GroupMembers.Add(new GroupMember{GroupId=1,NationalId=nationalId});
+  var nationalId="004420"+index.ToString("D4");searchDb.Users.Add(new AppUser{NationalId=nationalId,DisplayName=index==69?"ياسر   كريمي":"A"+index.ToString("D3"),Title="مدیر واحد کرمانی",LastName="خانوادگی "+index.ToString("D3")});searchDb.GroupMembers.Add(new GroupMember{GroupId=1,NationalId=nationalId});
  }
  for(var index=0;index<10;index++){var id="province-"+index;searchDb.Users.Add(new AppUser{NationalId=id,DisplayName="استانی "+index});searchDb.GroupMembers.Add(new GroupMember{GroupId=2,NationalId=id});}
  searchDb.Resolutions.AddRange(new Resolution{Id=1,SourceKey="search-council",Number="1",MeetingDate=start,DueDate=end,GroupId=1},new Resolution{Id=2,SourceKey="search-province",Number="2",MeetingDate=start,DueDate=end,GroupId=2});await searchDb.SaveChangesAsync();
@@ -421,6 +421,18 @@ using(var withdrawalDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemor
  Check(await withdrawalDb.Events.CountAsync()==3&&await withdrawalDb.ResolutionReports.CountAsync()==1,"Withdrawal audit missing or expired report removed");
  Check((await ReportWithdrawal.Delete(1,1,Context("کاربر","owner"),withdrawalDb,withdrawRoot,NullLogger.Instance)).GetType().Name=="NotFound","Repeated delete succeeded");
  Directory.Delete(withdrawRoot,true);
+}
+using(var surnameDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options,NullLogger<AppDb>.Instance))
+{
+ surnameDb.Users.AddRange(new AppUser{NationalId="surname-y",DisplayName="آرش یوسفی",LastName="یوسفی"},new AppUser{NationalId="surname-a",DisplayName="یاسر احمدی",LastName="احمدی"},new AppUser{NationalId="surname-fallback",DisplayName="مهدی اکبری"},new AppUser{NationalId="surname-compound",DisplayName="آرش پور احمد",LastName="پور احمد"});
+ surnameDb.Resolutions.Add(new Resolution{Id=1,SourceKey="surname",Number="1",MeetingDate=new(2026,1,1),DueDate=new(2026,1,10),Assignments=[new ResolutionAssignment{NationalId="surname-y"},new ResolutionAssignment{NationalId="surname-a"},new ResolutionAssignment{NationalId="surname-fallback"},new ResolutionAssignment{NationalId="surname-compound"}]});await surnameDb.SaveChangesAsync();
+ var surnames=Value(await PerformanceReport.Get(Context(),surnameDb,"2026-01-01","2026-01-31",null,null,null,null,null,null));
+ var expectedSurnameOrder=new[]{"surname-a","surname-fallback","surname-compound","surname-y"};
+ Check(surnames.GetProperty("items").EnumerateArray().Select(row=>row.GetProperty("nationalId").GetString()).SequenceEqual(expectedSurnameOrder),"Tied people sorted by given name instead of Persian surname");
+ Check(surnames.GetProperty("items").EnumerateArray().All(row=>row.GetProperty("rank").GetInt32()==1),"Surname sorting changes shared rank");
+ Check(surnames.GetProperty("topFive").EnumerateArray().Select(row=>row.GetProperty("nationalId").GetString()).SequenceEqual(expectedSurnameOrder),"Podium disagrees with surname order");
+ var surnameExport=Value(await PerformanceReport.Export(Context(),surnameDb,"2026-01-01","2026-01-31",null,null,null,null,null,"json"));Check(surnameExport.GetProperty("items").EnumerateArray().Select(row=>row.GetProperty("nationalId").GetString()).SequenceEqual(expectedSurnameOrder),"Print/export surname order differs from list");
+ var surnamePriority=PerformanceReport.RankCards(new[]{card with{NationalId="high",Score=100,DisplayName="یاسر یوسفی",LastName="یوسفی"},card with{NationalId="low",Score=90,DisplayName="آرش احمدی",LastName="احمدی"}});Check(surnamePriority[0].NationalId=="high"&&surnamePriority[1].Rank==2,"Surname sorting overrides score order");
 }
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale delivery, self-only scorecards, all-page XLSX/print exports and chart totals.");
 
