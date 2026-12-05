@@ -226,19 +226,22 @@ using(var worksheetDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemory
   var cells=xml.Descendants(ns+"row").Last().Elements(ns+"c").ToList();Check(cells.Count==7&&cells.Skip(4).All(cell=>cell.Value==""),"Excel worksheet must contain seven columns and three blank hand-off fields");Check(archive.GetEntry("xl/styles.xml")!=null,"Worksheet lacks printable border styles");
  }
 }
-// Ranking uses rounded displayed scores, competition ties, null scores unranked.
+// Ranking uses rounded displayed scores, dense ties, null scores unranked.
 var rankFixture=PerformanceReport.RankCards(new[]{card with{NationalId="r4",Score=null},card with{NationalId="r3",Score=70},card with{NationalId="r1",Score=90},card with{NationalId="r2",Score=90}});
-Check(rankFixture.Select(item=>item.Rank).SequenceEqual(new int?[]{1,1,3,null}),"Tied ranks or unscored rank incorrect");
+Check(rankFixture.Select(item=>item.Rank).SequenceEqual(new int?[]{1,1,2,null}),"Tied ranks or unscored rank incorrect");
 var cutoffFixture=PerformanceReport.RankCards(new double?[]{100,90,80,70,60,60,60,50,null}.Select((score,index)=>card with{NationalId="cutoff-"+index,Score=score}));
 var cutoffLeaders=PerformanceReport.TopLeaders(cutoffFixture);
 Check(cutoffLeaders.Count==7&&cutoffLeaders.Count(item=>item.Rank==5)==3&&!cutoffLeaders.Any(item=>item.Score==50||item.Score==null),"Fifth-place ties were truncated or lower scores included");
 var equalLeaders=PerformanceReport.TopLeaders(PerformanceReport.RankCards(Enumerable.Range(1,12).Select(index=>card with{NationalId="equal-"+index,Score=100})));
 Check(equalLeaders.Count==12&&equalLeaders.All(item=>item.Rank==1),"Large shared first place was truncated");
 Check(PerformanceReport.TopLeaders([]).Count==0,"Empty podium returned people");
+var denseTies=PerformanceReport.RankCards(new double?[]{100,100,100,100,90,90,80,70,60,50,null}.Select((score,index)=>card with{NationalId="dense-"+index,Score=score}));
+Check(denseTies.Select(item=>item.Rank).SequenceEqual(new int?[]{1,1,1,1,2,2,3,4,5,6,null}),"Ranks skip after shared places");
+Check(PerformanceReport.TopLeaders(denseTies).Count==9,"Top five dense ranks were truncated by number of people");
 var firstRankPage=Value(await PerformanceReport.Get(Context(),db,"2026-01-01","2026-01-31",null,null,null,null,null,null,page:1));
 var secondRankPage=Value(await PerformanceReport.Get(Context(),db,"2026-01-01","2026-01-31",null,null,null,null,null,null,page:2));
 Check(firstRankPage.GetProperty("topFive").GetRawText()==secondRankPage.GetProperty("topFive").GetRawText(),"Leaders change with pagination");
-foreach(var ranked in allScorecards.GetProperty("items").EnumerateArray())if(ranked.GetProperty("score").ValueKind!=JsonValueKind.Null){var score=ranked.GetProperty("score").GetDouble();Check(ranked.GetProperty("rank").GetInt32()==1+allScorecards.GetProperty("items").EnumerateArray().Count(other=>other.GetProperty("score").ValueKind!=JsonValueKind.Null&&other.GetProperty("score").GetDouble()>score),"Rank resets across pages or ties");}
+foreach(var ranked in allScorecards.GetProperty("items").EnumerateArray())if(ranked.GetProperty("score").ValueKind!=JsonValueKind.Null){var score=ranked.GetProperty("score").GetDouble();Check(ranked.GetProperty("rank").GetInt32()==1+allScorecards.GetProperty("items").EnumerateArray().Where(other=>other.GetProperty("score").ValueKind!=JsonValueKind.Null&&other.GetProperty("score").GetDouble()>score).Select(other=>other.GetProperty("score").GetDouble()).Distinct().Count(),"Rank resets across pages or ties");}
 using(var notificationDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options,NullLogger<AppDb>.Instance))
 {
  notificationDb.Settings.Add(new AppSetting{Key="BaleNotificationsEnabled",Value="true"});notificationDb.Users.Add(new AppUser{NationalId="admin",Mobile="09121111111"});await notificationDb.SaveChangesAsync();
@@ -420,6 +423,7 @@ using(var withdrawalDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemor
  Directory.Delete(withdrawRoot,true);
 }
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale delivery, self-only scorecards, all-page XLSX/print exports and chart totals.");
+
 
 
 

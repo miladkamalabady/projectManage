@@ -14,7 +14,9 @@ assert.equal(nodes(fifth).filter(n=>n.tag==='b').length,3,'Equal-score names mus
 assert(!tree.some(n=>['meter','progressbar'].includes(n.props.role)||n.tag==='progress'),'Podium must not have progress bars');
 const equal=Array.from({length:12},(_,i)=>person(String(i),100,1));
 tree=nodes(out.default({items:equal}));assert.equal(tree.filter(n=>n.props.className==='performance-podium-place').length,1);assert.equal(tree.filter(n=>n.tag==='b').length,12);
-assert.deepEqual(out.groupLeaders([person('b',80,3),person('a',90,1),person('c',90,1)]).map(g=>[g.score,g.people.length,g.rank]),[[90,2,1],[80,1,3]]);
+assert.deepEqual(out.groupLeaders([person('b',80,2),person('a',90,1),person('c',90,1)]).map(g=>[g.score,g.people.length,g.rank]),[[90,2,1],[80,1,2]]);
+assert.deepEqual(out.groupLeaders([person('a',100),person('b',100),person('c',100),person('d',100),person('e',90),person('f',80)]).map(g=>g.rank),[1,2,3],'Fallback ranks skip tied places');
 assert.equal(out.groupLeaders([person('none',null,null),person('nan',NaN,null)]).length,0);
 assert(!nodes(out.default({items:[]})).some(n=>n.props.className==='performance-podium'));
 console.log('PASS: shared podium for all equal scores, no fifth-place cutoff, score order, empty states and no progress bars.');
+

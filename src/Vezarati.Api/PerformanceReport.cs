@@ -46,7 +46,7 @@ static class PerformanceReport
     {
         var ordered=cards.OrderByDescending(card=>card.Score).ThenBy(card=>card.DisplayName).ThenBy(card=>card.NationalId).ToList();
         int? rank=null; double? previous=null;
-        return ordered.Select((card,index)=>{if(card.Score.HasValue && card.Score!=previous)rank=index+1;previous=card.Score;return card with{Rank=card.Score.HasValue?rank:null};}).ToList();
+        return ordered.Select(card=>{if(card.Score.HasValue && card.Score!=previous)rank=(rank??0)+1;previous=card.Score;return card with{Rank=card.Score.HasValue?rank:null};}).ToList();
     }
     public static List<Card> TopLeaders(IEnumerable<Card> rankedCards) => rankedCards.Where(card=>card.Score.HasValue && card.Rank is >=1 and <=5).ToList();
     public sealed record ReviewRequest(int ResolutionId,string NationalId,int? ReportId,string Grade,string? Comment,DateTimeOffset? SubmittedAt=null);
@@ -337,6 +337,7 @@ static class PerformanceReport
         await db.SaveChangesAsync(ct);return Results.Ok(quality);
     }
 }
+
 
 
 
