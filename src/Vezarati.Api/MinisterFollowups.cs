@@ -89,9 +89,11 @@ static class MinisterFollowups
         return await DashboardTasks.ReadPersonReports(db, id, people, ct);
     }
 
-    public static async Task<IResult> Report(HttpContext context, AppDb db, string? q, string? status, string? from, string? to, bool print = false, int page = 1, string? category = null, string? priority = null, string? information = null, string? presence = null)
+    public static async Task<IResult> Report(HttpContext context, AppDb db, string? q, string? status, string? from, string? to, bool print = false, int page = 1, string? category = null, string? priority = null, string? information = null, string? presence = null, string? format = null, bool allPages = false)
     {
         if (!AdminAccess.IsAdmin(context.User)) return Results.Forbid();
+        context.Response.Headers.CacheControl="no-store";
+        if(format is not(null or "" or "xlsx"))return Results.BadRequest();
         if (status is not (null or "" or "all" or "completed" or "pending" or "overdue" or "info" or "cancelled")) return Results.BadRequest();
         DateOnly? fromDate = null, toDate = null;
         if (!string.IsNullOrWhiteSpace(from)) { if (!DateOnly.TryParseExact(from, "yyyy-MM-dd", out var parsed)) return Results.BadRequest(); fromDate = parsed; }
@@ -136,7 +138,7 @@ static class MinisterFollowups
         var selected = query.OrderBy(item => item.IsForInformation || item.Status == "completed" || item.Status == "cancelled")
             .ThenBy(item => item.DueDate).ThenByDescending(item => item.Id).AsQueryable();
         page = Math.Max(1, page);
-        if (!print) selected = selected.Skip((page - 1) * 50).Take(50);
+        if (!print && !allPages) selected = selected.Skip((page - 1) * 50).Take(50);
         var records = await selected.Select(item => new {
             item.Id, item.Number, item.Text, item.Notes, item.Status, item.IsForInformation, item.MeetingDate, item.DueDate,
             reportsCount = db.ResolutionReports.Count(report => report.ResolutionId == item.Id) + item.Progress.Count(progress => progress.ReportText != "" && !db.ResolutionReports.Any(report => report.ResolutionId == item.Id && report.NationalId == progress.NationalId)),
@@ -159,6 +161,14 @@ static class MinisterFollowups
                 remainingDays = closed || !item.DueDate.HasValue ? (int?)null : Math.Max(0, -elapsed),
                 routing = item.PublishToAll ? "همه کاربران" : string.Join("، ", item.groups.Append(item.legacyGroup).Concat(item.people.Select(id => names.GetValueOrDefault(id, id))).Where(value => value != "").Distinct()) };
         });
+        if(format=="xlsx")
+        {
+            var labels=new Dictionary<string,string>{{"completed","انجام‌شده"},{"cancelled","لغوشده"},{"before","قبل از اجرا"},{"in_progress","در حال پیگیری"},{"delayed","با تأخیر"}};
+            var values=items.Select(row=>new[]{row.Id.ToString(),row.Number,row.Text,JalaliDate.FromGregorian(row.MeetingDate),row.category,row.priority,row.notes,row.routing,row.IsForInformation?"جهت اطلاع":labels.GetValueOrDefault(row.Status,row.Status),row.DueDate.HasValue?JalaliDate.FromGregorian(row.DueDate.Value):"بدون سررسید",row.remainingDays?.ToString()??"—",row.overdueDays?.ToString()??"—",row.followups.ToString(),row.lastFollowup.HasValue?JalaliDate.FromGregorian(DateOnly.FromDateTime(row.lastFollowup.Value.ToOffset(TimeSpan.FromHours(3.5)).DateTime))+" "+row.lastFollowup.Value.ToOffset(TimeSpan.FromHours(3.5)).ToString("HH:mm"):"ثبت نشده",row.reportsCount.ToString(),row.IsForInformation?"جهت اطلاع":"جهت اقدام"}).ToList();
+            context.Response.Headers["X-Total-Count"]=(counts?.total??0).ToString();context.Response.Headers["X-Exported-Count"]=values.Count.ToString();
+            return Results.File(MinisterStatusSpreadsheet.Create(values,counts?.total??0,print||allPages),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","minister-directives.xlsx");
+        }
         return Results.Ok(new { generatedAt = DateTimeOffset.UtcNow, today, scopeProvince = context.User.IsInRole(AdminAccess.MinisterLiaison) ? context.User.FindFirstValue("minister-province") : null, summary = counts, total = counts?.total ?? 0, page, items });
     }
 }
+

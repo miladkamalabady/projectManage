@@ -807,6 +807,8 @@ app.MapGet("/api/dashboard", async (HttpContext context, AppDb db, bool? details
     return Results.Ok(new { currentUser, groups = isAdmin ? (object)groups : groups.Where(g => g.Members.Any(m => m.NationalId == id)).Select(g => new { g.Id, g.Name, g.Category, Members = g.Members.Where(m => m.NationalId == id).ToList() }), resolutions = mine });
 });
 
+CouncilAgendas.Map(app);
+
 app.MapGet("/api/meetings", async (AppDb db) =>
 {
     var meetings = await db.Meetings.AsNoTracking().Include(item => item.Attendees).OrderByDescending(item => item.Date).ThenByDescending(item => item.Id).ToListAsync();
@@ -2779,4 +2781,5 @@ sealed class RawUpstreamResult(byte[] body, string? contentType, int statusCode)
         await context.Response.Body.WriteAsync(body, context.RequestAborted);
     }
 }
+
 
