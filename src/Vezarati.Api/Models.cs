@@ -985,6 +985,7 @@ public static class SchemaCompatibility
 
 public static class BaleMessageText
 {
+    public static string Section(Resolution? item)=>item is null?"پیگیری مصوبه":!item.IsSpecialTracking?"مصوبات شورای معاونین":item.SpecialTrackingType=="provincial"?"مصوبات استانی":"دستورات ویژه وزیر";
     private static string Clip(string? value, int length)
     {
         var clean = string.Join(" ", (value ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
@@ -1040,7 +1041,8 @@ public static class BaleMessageText
         return System.Text.RegularExpressions.Regex.Replace(text, @"(?m)^📌 عنوان مصوبه:.*$", "📌 عنوان مصوبه: «محرمانه»");
     }
 
-    public static string ForAssignment(Resolution item, string recipientName, string? recipientTitle = null)
+    public static string ForAssignment(Resolution item, string recipientName, string? recipientTitle = null) => "بخش: "+Section(item)+"\n"+ForAssignmentCore(item,recipientName,recipientTitle);
+    private static string ForAssignmentCore(Resolution item, string recipientName, string? recipientTitle = null)
     {
         if (item.IsCommitteeDraft)
             return WithResolutionTag("ارجاع پیش‌نویس مصوبه کمیته سفر\n"
@@ -1063,7 +1065,8 @@ public static class BaleMessageText
     }
 
 
-    public static string ForReportReview(Resolution? item, bool approved, string? feedback)
+    public static string ForReportReview(Resolution? item, bool approved, string? feedback) => "بخش: "+Section(item)+"\n"+ForReportReviewCore(item,approved,feedback);
+    private static string ForReportReviewCore(Resolution? item, bool approved, string? feedback)
     {
         var number = item?.Number ?? "";
         var title = item?.IsConfidential == true ? "محرمانه" : Clip(item?.Text, 360);
@@ -1078,7 +1081,8 @@ public static class BaleMessageText
         return WithResolutionTag(message, number);
     }
 
-    public static string ForWarning(Resolution item, string recipientName, string status, string? recipientTitle = null)
+    public static string ForWarning(Resolution item, string recipientName, string status, string? recipientTitle = null) => "بخش: "+Section(item)+"\n"+ForWarningCore(item,recipientName,status,recipientTitle);
+    private static string ForWarningCore(Resolution item, string recipientName, string status, string? recipientTitle = null)
     {
         var text = item.IsConfidential ? "محرمانه" : Clip(item.Text, 420);
         var notes = Clip(item.Notes, 180);
@@ -1103,7 +1107,7 @@ public static class BaleMessageText
         {
             var status = item.Progress.FirstOrDefault(progress => progress.NationalId == nationalId)?.Status ?? item.Status;
             var label = status == "delayed" ? "دارای تأخیر" : "در حال اجرا";
-            var detail = "• مصوبه " + item.Number + " · شناسه یکتا: " + item.Id + " | " + label + " | سررسید: " + Date(item.DueDate, item.DueDateJalali)
+            var detail = "• "+Section(item)+" | مصوبه " + item.Number + " · شناسه یکتا: " + item.Id + " | " + label + " | سررسید: " + Date(item.DueDate, item.DueDateJalali)
                 + " | " + (item.IsConfidential ? "محرمانه" : Clip(item.Text, 150));
             return WithResolutionTag(detail, item.Number);
         });
@@ -1539,5 +1543,6 @@ public sealed class BrowserPushQueueService(IServiceScopeFactory scopeFactory, I
         }
     }
 }
+
 
 

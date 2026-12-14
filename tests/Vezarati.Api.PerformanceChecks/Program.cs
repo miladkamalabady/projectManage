@@ -472,7 +472,34 @@ using(var agendaDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDat
  var agendaOptions=Value(await CouncilAgendas.Options(Context(AdminAccess.Council),agendaDb,"گیرنده اول"));Check(agendaOptions.GetProperty("people").GetArrayLength()==1&&agendaOptions.GetProperty("groups").GetArrayLength()==2,"Recipient search or group options fail");
  var agendaRoute=Context(AdminAccess.Council);agendaRoute.Request.Path="/api/meetings/agendas/"+agendaId+"/send";agendaRoute.Request.Method="POST";Check(await AdminAccess.CanRequest(agendaRoute,agendaDb),"Council role blocked by agenda middleware");
 }
+using(var tripChangesDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemoryDatabase(Guid.NewGuid().ToString()).ConfigureWarnings(w=>w.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options,NullLogger<AppDb>.Instance))
+{
+ Check(ProvincialTrips.IsProvince("شهرستان‌های تهران"),"Tehran counties missing from province validation");
+ tripChangesDb.Users.AddRange(new AppUser{NationalId="trip-a",DisplayName="همراه اول",Mobile="09120000000"},new AppUser{NationalId="trip-b",DisplayName="مسئول دوم"});
+ tripChangesDb.Groups.Add(new ResolutionGroup{Id=1,Name="گروه سفر"});tripChangesDb.GroupMembers.AddRange(new GroupMember{GroupId=1,NationalId="trip-a"},new GroupMember{GroupId=1,NationalId="trip-b"});
+ var tripChange=new ProvincialTrip{Id=1,Title="سفر تهران",Province="شهرستان‌های تهران",StartDate=ProvincialTrips.CurrentDate.AddDays(-4),EndDate=ProvincialTrips.CurrentDate.AddDays(-1),TripType="internal"};tripChangesDb.ProvincialTrips.Add(tripChange);
+ tripChangesDb.Resolutions.AddRange(new Resolution{Id=1,SourceKey="trip-draft-final",Number="P1",Text="متن پیش‌نویس",IsSpecialTracking=true,SpecialTrackingType="provincial",ProvincialTripId=1,IsCommitteeDraft=true,Status="closed",MeetingDate=tripChange.StartDate,StartDate=tripChange.StartDate,DueDate=tripChange.EndDate,GroupId=1,Assignments=[new ResolutionAssignment{NationalId="trip-a"}]},new Resolution{Id=2,SourceKey="trip-minister-scope",Number="M1",IsSpecialTracking=true,SpecialTrackingType="minister"},new Resolution{Id=3,SourceKey="trip-council-scope",Number="C1"});
+ tripChangesDb.Attachments.Add(new ResolutionAttachment{Id=1,ResolutionId=1,OriginalName="پیش‌نویس.pdf",StoredName="keep.pdf"});await tripChangesDb.SaveChangesAsync();
+ var preparedTrip=await TripDetails.Prepare(tripChangesDb,"توضیحات برنامه سفر",["trip-a","trip-a"],["همراه مهمان","همراه مهمان"]);Check(preparedTrip.Error is null&&preparedTrip.Data!.Companions.Count==2,"Trip companions not validated or deduplicated");
+ Check((await TripDetails.Prepare(tripChangesDb,"",["unknown"],[])).Error is not null,"Unknown registered companion accepted");
+ await TripDetails.Store(tripChangesDb,tripChange,preparedTrip.Data!);await tripChangesDb.SaveChangesAsync();var loadedTrip=new ProvincialTrip{Id=1};await TripDetails.Hydrate(tripChangesDb,[loadedTrip]);Check(loadedTrip.Description=="توضیحات برنامه سفر"&&loadedTrip.Companions.Any(person=>person.NationalId=="trip-a")&&loadedTrip.Companions.Any(person=>person.NationalId is null&&person.Name=="همراه مهمان"),"Trip metadata cannot be reopened");
+ Check(tripChangesDb.Model.FindEntityType(typeof(ProvincialTrip))!.FindProperty(nameof(ProvincialTrip.Description)) is null&&tripChangesDb.Model.FindEntityType(typeof(ProvincialTrip))!.FindProperty(nameof(ProvincialTrip.Companions)) is null,"Trip update unexpectedly requires schema permissions");
+ Check(!await ResolutionReadQueries.Full(tripChangesDb,Context("کاربر","trip-a").User,false).AnyAsync(work=>work.Id==1),"Unconfirmed draft exposed as user resolution");
+ foreach(var role in new[]{"کاربر",AdminAccess.Minister,AdminAccess.Council})Check((await TripDetails.Finalize(1,1,new(),Context(role,"actor"),tripChangesDb)).GetType().Name=="ForbidHttpResult","Wrong role confirms provincial draft");
+ Check((await TripDetails.Finalize(2,1,new(),Context(AdminAccess.Provincial),tripChangesDb)).GetType().Name=="NotFound","Draft from another trip confirmed");
+ var confirmedTrip=Value(await TripDetails.Finalize(1,1,new(ProvincialTrips.CurrentDate.AddDays(5)),Context(AdminAccess.Provincial),tripChangesDb));var confirmedWork=await tripChangesDb.Resolutions.Include(work=>work.Assignments).SingleAsync(work=>work.Id==1);
+ Check(confirmedTrip.GetProperty("confirmed").GetBoolean()&&!confirmedWork.IsCommitteeDraft&&confirmedWork.Status=="in_progress"&&confirmedWork.Text=="متن پیش‌نویس"&&confirmedWork.Assignments.Single().NationalId=="trip-a"&&await tripChangesDb.Attachments.AnyAsync(file=>file.Id==1),"Confirmation loses content, routing, file or execution state");
+ Check(await ResolutionReadQueries.Full(tripChangesDb,Context("کاربر","trip-a").User,false).AnyAsync(work=>work.Id==1)&&await tripChangesDb.Notifications.CountAsync()==2,"Confirmed draft absent from user tasks or group recipients duplicated");
+ Check(Value(await TripDetails.Finalize(1,1,new(),Context(AdminAccess.Provincial),tripChangesDb)).GetProperty("duplicate").GetBoolean()&&await tripChangesDb.Events.CountAsync()==1&&await tripChangesDb.Notifications.CountAsync()==2,"Repeated confirmation creates duplicate work or notifications");
+ foreach(var pair in new[]{(AdminAccess.Provincial,1),(AdminAccess.Minister,2),(AdminAccess.Council,3)})Check((await AdminAccess.Filter(tripChangesDb.Resolutions,Context(pair.Item1).User,tripChangesDb).Select(work=>work.Id).ToListAsync()).SequenceEqual([pair.Item2]),"Resolution scope mixed across admin types");
+ foreach(var role in new[]{AdminAccess.Provincial,AdminAccess.Minister})
+ {
+  var directoryContext=Context(role);directoryContext.Request.Method="POST";directoryContext.Request.Path="/api/users";Check(await AdminAccess.CanRequest(directoryContext,tripChangesDb),"Scoped admin cannot add users");directoryContext.Request.Path="/api/groups";Check(await AdminAccess.CanRequest(directoryContext,tripChangesDb),"Scoped admin cannot add groups");directoryContext.Request.Path="/api/groups/1/members/lookup";Check(await AdminAccess.CanRequest(directoryContext,tripChangesDb),"Scoped admin cannot add members");directoryContext.Request.Method="PATCH";directoryContext.Request.Path="/api/users/trip-a/role";Check(!await AdminAccess.CanRequest(directoryContext,tripChangesDb),"Scoped admin can escalate roles");
+ }
+ Check(BaleMessageText.ForAssignment(confirmedWork,"همراه اول").Contains("بخش: مصوبات استانی"),"Provincial Bale source missing");Check(BaleMessageText.ForAssignment(new Resolution{IsSpecialTracking=true,SpecialTrackingType="minister"},"نام").Contains("بخش: دستورات ویژه وزیر"),"Minister Bale source missing");Check(BaleMessageText.ForAssignment(new Resolution(),"نام").Contains("بخش: مصوبات شورای معاونین"),"Council Bale source missing");
+}
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale delivery, self-only scorecards, all-page XLSX/print exports and chart totals.");
+
 
 
 

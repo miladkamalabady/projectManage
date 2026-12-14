@@ -33,6 +33,13 @@ static class AdminAccess
         var read = HttpMethods.IsGet(context.Request.Method);
         if (path.StartsWith("/api/auth/") || path.StartsWith("/api/push/")) return true;
         if (read && (path is "/api/dashboard" or "/api/resolutions" or "/api/groups" or "/api/users" or "/api/users/search" or "/api/reports/submissions")) return true;
+        if(scope is "provincial" or "minister")
+        {
+            if(path=="/api/groups"&&(read||HttpMethods.IsPost(context.Request.Method)))return true;
+            if(context.Request.Path.StartsWithSegments("/api/groups")&&(read||HttpMethods.IsPost(context.Request.Method)||HttpMethods.IsPut(context.Request.Method)||HttpMethods.IsDelete(context.Request.Method)))return true;
+            if(path=="/api/users"&&(read||HttpMethods.IsPost(context.Request.Method)))return true;
+            if(context.Request.Path.StartsWithSegments("/api/users")&&path.EndsWith("/profile",StringComparison.OrdinalIgnoreCase)&&HttpMethods.IsPatch(context.Request.Method))return true;
+        }
         if (scope == "council" && (path.StartsWith("/api/meetings") || path.StartsWith("/api/attendance") ||
             (read && (path == "/api/reports" || path.StartsWith("/api/reports/people/"))))) return true;
         if (HttpMethods.IsPost(context.Request.Method) && context.Request.Path.StartsWithSegments("/api/reports/warnings")) return true; // Handler filters resolutions to this admin scope.
@@ -99,5 +106,6 @@ static class AdminAccess
         finally { context.Request.Body.Position = 0; }
     }
 }
+
 
 

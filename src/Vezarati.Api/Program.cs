@@ -764,7 +764,7 @@ app.MapGet("/api/dashboard", async (HttpContext context, AppDb db, bool? details
     var isAdmin = AdminAccess.IsAdmin(context.User);
     var groups = await db.Groups.AsNoTracking().Where(group => isAdmin || group.Members.Any(member => member.NationalId == id))
         .Include(group => group.Members.Where(member => isAdmin || member.NationalId == id)).ToListAsync(context.RequestAborted);
-    var records = await AdminAccess.Filter(db.Resolutions.AsNoTracking(), context.User, db).Where(item => !item.IsArchived && (isAdmin || (item.Status != "cancelled" &&
+    var records = await AdminAccess.Filter(db.Resolutions.AsNoTracking(), context.User, db).Where(item => !item.IsArchived && (isAdmin || (item.Status != "cancelled" && !item.IsCommitteeDraft &&
             (item.PublishToAll || item.Assignments.Any(person => person.NationalId == id) ||
              db.GroupMembers.Any(member => member.NationalId == id && (item.GroupId == member.GroupId ||
                  item.GroupAssignments.Any(group => group.GroupId == member.GroupId)))))))
@@ -1359,7 +1359,7 @@ app.MapPost("/api/resolutions/{id:int}/completion-report", async (int id, HttpRe
     db.ResolutionReports.Add(report);
     db.Events.Add(new ResolutionEvent { ResolutionId = id, NationalId = nationalId, UserName = personName, Text = "گزارش اقدام ثبت شد.", CreatedAt = submittedAt });
     var notifyKey = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
-    var reportNotificationText = "✅ گزارش اقدام شما با موفقیت ثبت و تأیید شد.\n"
+    var reportNotificationText = "بخش: "+BaleMessageText.Section(resolution)+"\n"+"✅ گزارش اقدام شما با موفقیت ثبت و تأیید شد.\n"
         + "📌 مصوبه شماره " + resolution.Number + " · شناسه یکتا: " + resolution.Id + " (#مصوبه_" + resolution.Number + ")\n"
         + "🎯 وضعیت پیگیری شما به «انجام‌شده» تغییر کرد.\n"
         + "📝 شرح اقدام و " + (files.Count > 0 ? "پیوست‌های ارسالی شما (" + files.Count + " فایل) " : "گزارش ثبت‌شدهٔ شما ")
@@ -1874,7 +1874,7 @@ app.MapPut("/api/groups/{id:int}/category", async (int id, GroupCategoryRequest 
     await db.SaveChangesAsync();
     return Results.Ok(new { group.Id, group.Name, group.Category });
 });
-app.MapDelete("/api/groups/{id:int}", async (int id, AppDb db) =>
+app.MapDelete("/api/groups/{id:int}", async (int id, AppDb db,HttpContext context) =>
 {
     var group = await db.Groups.Include(g => g.Members).FirstOrDefaultAsync(g => g.Id == id);
     if (group is null) return Results.NotFound(new { error = "گروه پیدا نشد." });
@@ -1900,7 +1900,7 @@ app.MapDelete("/api/groups/{id:int}", async (int id, AppDb db) =>
         })
         .ToListAsync();
     if (references.Count > 0)
-        return Results.Conflict(new { error = "این گروه به مصوبه ارجاع شده و قابل حذف نیست.", resolutions = references });
+        { var visibleIds=await AdminAccess.Filter(db.Resolutions,context.User,db).Select(item=>item.Id).ToListAsync();return Results.Conflict(new { error = "این گروه به مصوبه ارجاع شده و قابل حذف نیست.", resolutions = references.Where(item=>visibleIds.Contains(item.Id)) }); }
     var deletedSeedKey = SeedData.DeletedSeedGroupKey(group.Name);
     if (!await db.Settings.AnyAsync(setting => setting.Key == deletedSeedKey))
         db.Settings.Add(new AppSetting { Key = deletedSeedKey, Value = DateTimeOffset.UtcNow.ToString("O") });
@@ -1976,7 +1976,7 @@ app.MapPost("/api/users", async (CreateDirectoryPerson request, AppDb db) =>
     var existing = await db.Users.FirstOrDefaultAsync(person => person.NationalId == nationalId);
     if (existing is not null)
         return Results.Conflict(new { error = "این کد ملی قبلاً در فهرست کاربران ثبت شده است." });
-    var person = new AppUser { NationalId = nationalId, DisplayName = $"{firstName} {lastName}", Title = request.Title.Trim(), OrganizationUnit = request.OrganizationUnit.Trim() };
+    var person = new AppUser { NationalId = nationalId, DisplayName = $"{firstName} {lastName}", FirstName=firstName,LastName=lastName, Title = request.Title.Trim(), OrganizationUnit = request.OrganizationUnit.Trim() };
     db.Users.Add(person);
     await db.SaveChangesAsync();
     return Results.Created($"/api/users/{person.NationalId}", new { person.NationalId, person.DisplayName, person.Title, person.OrganizationUnit });
@@ -2007,7 +2007,7 @@ app.MapGet("/api/users", async (HttpContext context, AppDb db) =>
             Role = user.Role,
             user.MinisterLiaisonProvince,
             Mobile = user.Mobile,
-            CanChangeRole = user.NationalId != primaryAdminNationalId && user.NationalId != context.User.FindFirstValue(ClaimTypes.NameIdentifier),
+            CanChangeRole = context.User.IsInRole(AdminAccess.Full) && user.NationalId != primaryAdminNationalId && user.NationalId != context.User.FindFirstValue(ClaimTypes.NameIdentifier),
             Province = title.Contains("مدیر کل", StringComparison.OrdinalIgnoreCase) ? ExtractProvince(title) : null
         };
     }));
@@ -2140,7 +2140,7 @@ app.MapGet("/api/reports", async (HttpContext context, AppDb db, string? view, i
     var isAdmin = AdminAccess.IsAdmin(context.User);
     if (isAdmin && string.Equals(view, "summary", StringComparison.OrdinalIgnoreCase))
     {
-        var summary = await db.Resolutions.Where(item => !item.IsArchived && !item.IsSpecialTracking).GroupBy(_ => 1).Select(group => new
+        var summary = await AdminAccess.Filter(db.Resolutions,context.User,db).Where(item => !item.IsArchived && !item.IsSpecialTracking).GroupBy(_ => 1).Select(group => new
         {
             Total = group.Count(),
             Completed = group.Count(item => item.Status == "completed"),
@@ -2150,7 +2150,7 @@ app.MapGet("/api/reports", async (HttpContext context, AppDb db, string? view, i
         return Results.Ok(new { total = summary?.Total ?? 0, completed = summary?.Completed ?? 0, delayed = summary?.Delayed ?? 0, pending = summary?.Pending ?? 0, people = Array.Empty<object>() });
     }
     var cancellationToken = context.RequestAborted;
-    var recordsQuery = db.Resolutions.AsNoTracking().Where(item => !item.IsArchived && !item.IsSpecialTracking);
+    var recordsQuery = AdminAccess.Filter(db.Resolutions.AsNoTracking(),context.User,db).Where(item => !item.IsArchived && !item.IsSpecialTracking);
     if (!isAdmin)
         recordsQuery = recordsQuery.Where(record => record.PublishToAll ||
             record.Assignments.Any(assignment => assignment.NationalId == id) ||
@@ -2223,7 +2223,7 @@ app.MapGet("/api/reports/people/{nationalId}/tasks", async (string nationalId, s
 {
     if (!AdminAccess.IsAdmin(context.User)) return Results.Forbid();
     var groupIds = await db.GroupMembers.AsNoTracking().Where(member => member.NationalId == nationalId).Select(member => member.GroupId).ToListAsync();
-    var records = await db.Resolutions.AsNoTracking()
+    var records = await AdminAccess.Filter(db.Resolutions.AsNoTracking(),context.User,db)
         .Where(item => !item.IsArchived && !item.IsSpecialTracking &&
             (item.Assignments.Any(assignment => assignment.NationalId == nationalId) ||
              item.Progress.Any(progress => progress.NationalId == nationalId) ||
@@ -2781,5 +2781,6 @@ sealed class RawUpstreamResult(byte[] body, string? contentType, int statusCode)
         await context.Response.Body.WriteAsync(body, context.RequestAborted);
     }
 }
+
 
 

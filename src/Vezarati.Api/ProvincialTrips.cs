@@ -21,6 +21,8 @@ public sealed class PoleProvince
 
 public sealed class ProvincialTrip
 {
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public string Description {get;set;}="";
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped] public List<TripCompanion> Companions {get;set;}=[];
     public int Id { get; set; }
     public string Title { get; set; } = "";
     public string Province { get; set; } = "";
@@ -33,7 +35,7 @@ public sealed class ProvincialTrip
 
 static class ProvincialTrips
 {
-    private static readonly string[] Provinces = ["آذربایجان شرقی","آذربایجان غربی","اردبیل","اصفهان","البرز","ایلام","بوشهر","تهران","چهارمحال و بختیاری","خراسان جنوبی","خراسان رضوی","خراسان شمالی","خوزستان","زنجان","سمنان","سیستان و بلوچستان","فارس","قزوین","قم","کردستان","کرمان","کرمانشاه","کهگیلویه و بویراحمد","گلستان","گیلان","لرستان","مازندران","مرکزی","هرمزگان","همدان","یزد"];
+    private static readonly string[] Provinces = ["آذربایجان شرقی","آذربایجان غربی","اردبیل","اصفهان","البرز","ایلام","بوشهر","تهران","شهرستان‌های تهران","چهارمحال و بختیاری","خراسان جنوبی","خراسان رضوی","خراسان شمالی","خوزستان","زنجان","سمنان","سیستان و بلوچستان","فارس","قزوین","قم","کردستان","کرمان","کرمانشاه","کهگیلویه و بویراحمد","گلستان","گیلان","لرستان","مازندران","مرکزی","هرمزگان","همدان","یزد"];
 
     public static bool IsProvince(string province) => Provinces.Contains(province);
 
@@ -42,6 +44,7 @@ static class ProvincialTrips
 
     public static void Map(WebApplication app)
     {
+        app.MapPost("/api/provincial-trips/{tripId:int}/drafts/{id:int}/finalize",TripDetails.Finalize);
         app.MapGet("/api/provincial-poles", async (AppDb db) =>
             await db.ProvincialPoles.AsNoTracking().Include(pole => pole.Provinces).OrderBy(pole => pole.Name).ToListAsync());
 
@@ -82,17 +85,21 @@ static class ProvincialTrips
         app.MapGet("/api/provincial-trips", async (HttpContext context, AppDb db) =>
         {
             var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if(AdminAccess.IsAdmin(context.User)&&!context.User.IsInRole(AdminAccess.Full)&&!context.User.IsInRole(AdminAccess.Provincial))return Results.Forbid();
             var query = db.ProvincialTrips.AsNoTracking();
             if (!AdminAccess.IsAdmin(context.User))
-                query = query.Where(trip => db.Resolutions.Any(item => item.ProvincialTripId == trip.Id && !item.IsArchived &&
+                query = query.Where(trip => db.Resolutions.Any(item => item.ProvincialTripId == trip.Id && !item.IsCommitteeDraft && !item.IsArchived &&
                     (item.PublishToAll || item.Assignments.Any(assignment => assignment.NationalId == userId) ||
                     db.GroupMembers.Any(member => member.NationalId == userId && (item.GroupId == member.GroupId ||
                         item.GroupAssignments.Any(assignment => assignment.GroupId == member.GroupId))))));
-            return await query.OrderByDescending(trip => trip.StartDate).ThenByDescending(trip => trip.Id).ToListAsync();
+            var trips=await query.OrderByDescending(trip => trip.StartDate).ThenByDescending(trip => trip.Id).ToListAsync();
+            await TripDetails.Hydrate(db,trips,context.RequestAborted);return Results.Ok(trips);
         });
 
         app.MapMethods("/api/provincial-trips/{id:int}", ["PUT"], async (int id, TripInput input, AppDb db) =>
         {
+            var metadata=await TripDetails.Prepare(db,input.Description,input.CompanionIds,input.OtherCompanions);
+            if(metadata.Error is not null)return Results.BadRequest(new{error=metadata.Error});
             var title = input.Title?.Trim() ?? "";
             if (title.Length is 0 or > 300 || !Provinces.Contains(input.Province) || input.StartDate == default || input.EndDate < input.StartDate)
                 return Results.BadRequest(new { error = "عنوان، استان و تاریخ شروع و پایان معتبر را وارد کنید." });
@@ -117,7 +124,8 @@ static class ProvincialTrips
             trip.TripType = input.TripType!;
             trip.MinisterPresent = input.TripType == "external" ? input.MinisterPresent : null;
             trip.Representative = trip.MinisterPresent == false ? input.Representative!.Trim() : "";
-            await db.SaveChangesAsync();
+            await using var transaction=await db.Database.BeginTransactionAsync();
+            await db.SaveChangesAsync();await TripDetails.Store(db,trip,metadata.Data!);await db.SaveChangesAsync();await transaction.CommitAsync();
             return Results.Ok(trip);
         });
     }
@@ -169,5 +177,6 @@ static class ProvincialTrips
         type == "internal" || (type == "external" && (present == true || (present == false && representative?.Trim().Length is > 0 and <= 300)));
 
     private sealed record PoleInput(string? Name, string? ResponsibleId, string[]? Provinces);
-    private sealed record TripInput(string? Title, string? Province, DateOnly StartDate, DateOnly EndDate, string? TripType, bool? MinisterPresent, string? Representative);
+    private sealed record TripInput(string? Title, string? Province, DateOnly StartDate, DateOnly EndDate, string? TripType, bool? MinisterPresent, string? Representative,string? Description=null,List<string>? CompanionIds=null,List<string>? OtherCompanions=null);
 }
+

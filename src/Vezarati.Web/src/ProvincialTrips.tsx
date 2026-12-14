@@ -5,7 +5,7 @@ import persian_fa from "react-date-object/locales/persian_fa";
 
 type Attendance = { tripType: "internal" | "external"; ministerPresent: boolean | null; representative: string };
 export type Pole = { id: number; name: string; responsibleId: string; provinces: { province: string }[] };
-export type Trip = Attendance & { id: number; title: string; province: string; startDate: string; endDate: string };
+export type Trip = Attendance & { id: number; title: string; province: string; startDate: string; endDate: string; description?: string; companions?: {nationalId:string|null;name:string}[] };
 type Person = { nationalId: string; displayName: string; title?: string };
 type Api = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 const defaultAttendance: Attendance = { tripType: "internal", ministerPresent: null, representative: "" };
@@ -17,7 +17,7 @@ function AttendanceFields<T extends Attendance>({ value, onChange }: { value: T;
     <label>نوع سفر<select value={value.tripType} onChange={event => onChange({
       ...value, tripType: event.target.value === "external" ? "external" : "internal", ministerPresent: null, representative: "",
     })}>
-      <option value="internal">درون‌سازمانی</option><option value="external">برون‌سازمانی</option>
+      <option value="internal">سفرهای استانی</option><option value="external">سفرهای برون دستگاهی</option>
     </select></label>
     {value.tripType === "external" && <label>حضور وزیر<select required
       value={value.ministerPresent === null ? "" : String(value.ministerPresent)}
@@ -163,7 +163,7 @@ export function ProvincialTrips({ api, admin, onCreate, renderItems, renderPrint
       event.preventDefault();
       setBusy(true); setError("");
       try {
-        const trip = await save<Trip>(api, `/api/provincial-trips/${editing.id}`, editing);
+        const trip = await save<Trip>(api, `/api/provincial-trips/${editing.id}`, {...editing,companionIds:(editing.companions??[]).filter(person=>person.nationalId).map(person=>person.nationalId),otherCompanions:(editing.companions??[]).filter(person=>!person.nationalId).map(person=>person.name)});
         setTrips(current => [...current.filter(item => item.id !== trip.id), trip].sort((a, b) => b.startDate.localeCompare(a.startDate) || b.id - a.id));
         setSelectedId(trip.id); setEditing(null);
       } catch (cause) { setError((cause as Error).message); }
@@ -186,7 +186,7 @@ export function ProvincialTrips({ api, admin, onCreate, renderItems, renderPrint
               setEditing({ ...editing, [field]: iso });
             }}/>
         </label>)}
-        <AttendanceFields value={editing} onChange={setEditing}/>
+        <AttendanceFields value={editing} onChange={setEditing}/><label>توضیحات سفر<textarea rows={4} maxLength={5000} value={editing.description??""} onChange={event=>setEditing({...editing,description:event.target.value})}/></label><TripCompanions api={api} value={editing.companions??[]} onChange={companions=>setEditing({...editing,companions})}/>
         <div className="provincial-actions">
           <button className="primary" disabled={!editing.startDate || !editing.endDate || editing.endDate < editing.startDate}>ذخیره سفر</button>
           <button className="secondary" type="button" onClick={() => setEditing(null)}>انصراف</button>
@@ -196,7 +196,8 @@ export function ProvincialTrips({ api, admin, onCreate, renderItems, renderPrint
     {selected && <div className="provincial-trip-summary">
       <h3>{selected.title}</h3>
       <p>{selected.province} · {formatDate(selected.startDate)} تا {formatDate(selected.endDate)} · {selected.tripType === "internal"
-        ? "درون‌سازمانی" : selected.ministerPresent ? "برون‌سازمانی، با حضور وزیر" : `برون‌سازمانی، نمایندهٔ وزیر ${selected.representative}`}</p>
+        ? "سفرهای استانی" : selected.ministerPresent ? "سفرهای برون دستگاهی، با حضور وزیر" : `سفرهای برون دستگاهی، نمایندهٔ وزیر ${selected.representative}`}</p>
+      {selected.description&&<p style={{whiteSpace:"pre-wrap"}}>توضیحات سفر: {selected.description}</p>}{!!selected.companions?.length&&<p>همراهان وزیر: {selected.companions.map(person=>person.name).join("، ")}</p>}
       {admin && <div className="provincial-actions">
         <button className="primary" onClick={() => onCreate(selected, false)}>ثبت مصوبه سفر</button>
         {selected.endDate >= today() && <button className="secondary" onClick={() => onCreate(selected, true)}>ثبت پیش‌نویس مصوبه کمیته</button>}
@@ -206,4 +207,11 @@ export function ProvincialTrips({ api, admin, onCreate, renderItems, renderPrint
     </div>}
     {!loading && renderItems(selectedId, selected?.title ?? "")}
   </section>;
+}
+
+
+function TripCompanions({api,value,onChange}:{api:Api;value:{nationalId:string|null;name:string}[];onChange:(value:{nationalId:string|null;name:string}[])=>void}){
+ const [q,setQ]=useState(''),[people,setPeople]=useState<Person[]>([]),[other,setOther]=useState(''),[error,setError]=useState('');
+ useEffect(()=>{setPeople([]);if(q.trim().length<2)return;const controller=new AbortController();const timer=setTimeout(()=>read<Person[]>(api,'/api/users/search?q='+encodeURIComponent(q.trim()),{signal:controller.signal}).then(setPeople).catch(cause=>{if(!controller.signal.aborted)setError(cause.message);}),250);return()=>{clearTimeout(timer);controller.abort();};},[q,api]);
+ return <section><h4>همراهان وزیر</h4><label>انتخاب از کاربران<input value={q} onChange={event=>{setQ(event.target.value);setError('');}} placeholder="نام، سمت یا کد ملی"/></label>{error&&<small role="alert">{error}</small>}{people.map(person=><button type="button" className="secondary" key={person.nationalId} disabled={value.some(item=>item.nationalId===person.nationalId)} onClick={()=>{onChange([...value,{nationalId:person.nationalId,name:person.displayName}]);setQ('');}}>{person.displayName} · {person.title}</button>)}<label>سایر همراهان<input maxLength={200} value={other} onChange={event=>setOther(event.target.value)} placeholder="نام همراه خارج از کاربران سامانه"/></label><button type="button" className="secondary" disabled={!other.trim()} onClick={()=>{if(!value.some(person=>!person.nationalId&&person.name===other.trim()))onChange([...value,{nationalId:null,name:other.trim()}]);setOther('');}}>افزودن همراه</button><div>{value.map((person,index)=><button type="button" className="secondary" key={person.nationalId??person.name} onClick={()=>onChange(value.filter((_,i)=>i!==index))}>{person.name} ×</button>)}</div></section>;
 }

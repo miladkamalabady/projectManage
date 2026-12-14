@@ -56,7 +56,7 @@ static class MinisterFollowups
         foreach (var recipient in recipients)
         {
             var person = people.FirstOrDefault(person => person.NationalId == recipient);
-            var text = "🔁 پیگیری مجدد دستور وزیر\n" + (person?.DisplayName ?? "کاربر") + " گرامی\nشماره دستور: " + item.Number +
+            var text = "🔁 بخش: دستورات ویژه وزیر\nپیگیری مجدد دستور وزیر\n" + (person?.DisplayName ?? "کاربر") + " گرامی\nشماره دستور: " + item.Number +
                 "\nموضوع: " + (item.IsConfidential ? "محرمانه" : item.Text.Length > 1200 ? item.Text[..1200] + "…" : item.Text) +
                 "\nمهلت اجرا: " + (item.DueDate.HasValue ? JalaliDate.FromGregorian(item.DueDate.Value) : "تعیین نشده") +
                 "\nلطفاً وضعیت اقدام و پاسخ این دستور را همراه مستندات در سامانه ثبت کنید.";
@@ -171,4 +171,5 @@ static class MinisterFollowups
         return Results.Ok(new { generatedAt = DateTimeOffset.UtcNow, today, scopeProvince = context.User.IsInRole(AdminAccess.MinisterLiaison) ? context.User.FindFirstValue("minister-province") : null, summary = counts, total = counts?.total ?? 0, page, items });
     }
 }
+
 
