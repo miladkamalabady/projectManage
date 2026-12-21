@@ -2618,6 +2618,8 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
   const [resolutionQuery, setResolutionQuery] = useState("");
   const [personQuery, setPersonQuery] = useState("");
   const [presence,setPresence]=useState("all");
+  const [reviewFilter,setReviewFilter]=useState("all");
+  const [reviewRevision,setReviewRevision]=useState(0);
 
   const [reviewData,setReviewData]=useState<Record<number,{canReview:boolean;reviews:Record<string,Quality>}>>({});
   const [evidence,setEvidence]=useState<{person:string;row:{resolutionId:number;number:string;reportId:number|null;quality:Quality|null;canReview:boolean}}|null>(null);
@@ -2637,7 +2639,7 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
     return () => controller.abort();
   }, [revision]);
 
-  useEffect(()=>{const ids=Array.from(new Set(submissions.filter(report=>resolutions.some(item=>item.id===report.resolutionId&&item.isSpecialTracking&&item.specialTrackingType==="provincial")).map(report=>report.resolutionId)));const controller=new AbortController();ids.forEach(id=>fetchApi(`/api/reports/performance/resolution-reviews?resolutionId=${id}`,{signal:controller.signal}).then(async response=>{if(!response.ok)throw Error();const result=await response.json();if(!controller.signal.aborted)setReviewData(current=>({...current,[id]:result}));}).catch(()=>{}));return()=>controller.abort();},[submissions,resolutions]);
+  useEffect(()=>{const ids=Array.from(new Set(submissions.filter(report=>resolutions.some(item=>item.id===report.resolutionId&&item.isSpecialTracking&&item.specialTrackingType==="provincial")).map(report=>report.resolutionId)));const controller=new AbortController();ids.forEach(id=>fetchApi(`/api/reports/performance/resolution-reviews?resolutionId=${id}`,{signal:controller.signal}).then(async response=>{if(!response.ok)throw Error();const result=await response.json();if(!controller.signal.aborted)setReviewData(current=>({...current,[id]:result}));}).catch(()=>{}));return()=>controller.abort();},[submissions,resolutions,reviewRevision]);
   const [searchMatches, setSearchMatches] = useState<{term: string; ids: number[]}>({term:"",ids:[]});
   useEffect(() => {
     const term = resolutionQuery.trim();
@@ -2684,7 +2686,7 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
         title: peopleById.get(id)?.title ?? "",
       }));
       const reportedPeople = new Set([...reportEntries.filter(report=>!!report.text?.trim()).map(report => report.nationalId),...(item.submittedReportNationalIds??[]),...(item.progress??[]).filter(entry=>entry.hasSubmittedReport||!!entry.reportText?.trim()).map(entry=>entry.nationalId)]);
-      const legacy = (item.progress ?? []).filter(entry => entry.reportText?.trim() && !reportedPeople.has(entry.nationalId));
+      const legacy = (item.progress ?? []).filter(entry => entry.reportText?.trim() && !reportEntries.some(report=>report.nationalId===entry.nationalId));
       return {
         item, trip:trips.find(trip=>trip.id===item.provincialTripId), pole: item.provincialPoleName || poleByProvince.get(item.province ?? "") || "",
         people, reportEntries, legacy, reportedPeople,
@@ -2698,6 +2700,7 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
   const taskTerm = normalized(resolutionQuery);
   const personTerm = normalized(personQuery);
   const filtered = rows.filter(row =>
+    (reviewFilter==="all" || (!!reviewData[row.item.id] && [...row.reportEntries.map(report=>`report:${report.id}`),...row.legacy.map(report=>`legacy:${report.nationalId}`)].some(key=>reviewFilter==="unreviewed"?!reviewData[row.item.id].reviews[key]:!!reviewData[row.item.id].reviews[key]))) &&
     (!companionQuery||row.trip?.companions?.some(person=>normalized(person.name+" "+(person.nationalId??"")).includes(normalized(companionQuery))))&&
     (!province || row.item.province === province) && (!pole || row.pole === pole) &&
     (!taskTerm || normalized(`${row.item.id} ${row.item.number} ${row.item.text}`).includes(taskTerm) || (searchMatches.term === resolutionQuery.trim() && searchMatches.ids.includes(row.item.id))) &&
@@ -2726,8 +2729,8 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
       </select></label>
       <label>مصوبه<input value={resolutionQuery} onChange={event => setResolutionQuery(event.target.value)} placeholder="شماره، شناسه یا متن مصوبه"/></label>
       <label>همراه وزیر<input value={companionQuery} onChange={event=>setCompanionQuery(event.target.value)} placeholder="نام همراه یا کد ملی"/></label>
-      <label>وضعیت گزارش<select value={presence} onChange={event=>setPresence(event.target.value)}><option value="all">همه</option><option value="has">گزارش داده‌اند</option><option value="missing">گزارش نداده‌اند</option></select></label><label>شخص<input value={personQuery} onChange={event => setPersonQuery(event.target.value)} placeholder="نام، سمت یا کد ملی"/></label>
-      <button type="button" className="secondary" onClick={() => { setProvince(""); setPole(""); setResolutionQuery(""); setPersonQuery("");setCompanionQuery("");setPresence("all"); }}>پاک‌کردن فیلترها</button>
+      <label>وضعیت ارزیابی<select value={reviewFilter} onChange={event=>setReviewFilter(event.target.value)}><option value="all">همه</option><option value="unreviewed">ارزیابی نشده</option><option value="reviewed">ارزیابی شده</option></select></label><label>وضعیت گزارش<select value={presence} onChange={event=>setPresence(event.target.value)}><option value="all">همه</option><option value="has">گزارش داده‌اند</option><option value="missing">گزارش نداده‌اند</option></select></label><label>شخص<input value={personQuery} onChange={event => setPersonQuery(event.target.value)} placeholder="نام، سمت یا کد ملی"/></label>
+      <button type="button" className="secondary" onClick={() => { setProvince(""); setPole(""); setResolutionQuery(""); setPersonQuery("");setCompanionQuery("");setPresence("all"); setReviewFilter("all"); }}>پاک‌کردن فیلترها</button>
     </div>
     {filtered.length ? <div className="table-wrap"><table>
       <thead><tr><th>سفر / توضیحات / همراهان</th><th>استان و قطب</th><th>مصوبه</th><th>اشخاص مرتبط</th><th>وضعیت</th><th>گزارش‌های ثبت‌شده</th></tr></thead>
@@ -2735,8 +2738,8 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
         const status = item.isCommitteeDraft && item.dueDate && item.dueDate < tehranDate() ? "closed" : item.status;
         const visiblePeople = people.filter(person=>(!personTerm||normalized(`${person.name} ${person.title} ${person.id}`).includes(personTerm))&&(presence==="all"||(presence==="has"?reportedPeople.has(person.id):!reportedPeople.has(person.id))));
         const ids = new Set(visiblePeople.map(person => person.id));
-        const visibleReports = reportEntries.filter(report => ids.has(report.nationalId));
-        const visibleLegacy = legacy.filter(report => ids.has(report.nationalId));
+        const visibleReports = reportEntries.filter(report => ids.has(report.nationalId) && (reviewFilter==="all" || (reviewFilter==="unreviewed" ? !reviewData[item.id]?.reviews?.[`report:${report.id}`] : !!reviewData[item.id]?.reviews?.[`report:${report.id}`])));
+        const visibleLegacy = legacy.filter(report => ids.has(report.nationalId) && (reviewFilter==="all" || (reviewFilter==="unreviewed" ? !reviewData[item.id]?.reviews?.[`legacy:${report.nationalId}`] : !!reviewData[item.id]?.reviews?.[`legacy:${report.nationalId}`])));
         return <tr key={item.id}>
           <td><b>{trip?.title}</b>{formatDate(item.meetingDate, item.meetingDateJalali)}<small>{trip?.tripType==="external"?"سفرهای برون دستگاهی":"سفرهای استانی"}</small><p style={{whiteSpace:"pre-wrap"}}>{trip?.description}</p><small>همراهان: {trip?.companions?.map(person=>person.name).join("، ")||"—"}</small></td>
           <td>{item.province || "—"}<small>{pole || "قطب ثبت نشده"}</small></td>
@@ -2760,6 +2763,7 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
         </tr>;
       })}</tbody>
     </table><div className="pagination"><button type="button" disabled={page<=1} onClick={()=>setPage(value=>value-1)}>قبلی</button><span>صفحه {page}</span><button type="button" disabled={page*50>=filtered.length} onClick={()=>setPage(value=>value+1)}>بعدی</button></div></div> : <p className="report-empty">{loading ? "در حال دریافت گزارش‌ها…" : "موردی با این فیلترها پیدا نشد."}</p>}
+    {evidence&&<Evidence row={evidence.row} person={evidence.person} api={fetchApi} formatDateTime={formatDateTime} onClose={()=>setEvidence(null)} onSaved={()=>{setEvidence(null);setReviewRevision(value=>value+1);}}/>}
   </section>;
 }
 
