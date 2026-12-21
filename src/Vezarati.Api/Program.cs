@@ -683,6 +683,36 @@ app.MapGet("/api/auth/me", async (HttpContext context, AppDb db) =>
     }
     return Results.Ok(new { nationalId = id, displayName = user.DisplayName, role = user.Role, title = string.IsNullOrWhiteSpace(user.Title) ? user.OrgPositionDesc ?? "" : user.Title, organizationUnit = user.OrganizationUnit, province = user.RegionId?.ToString(), ministerLiaisonProvince = user.MinisterLiaisonProvince, mobile = user.Mobile });
 });
+app.MapGet("/api/admin/browser-notifications/recipients", async (HttpContext context, AppDb db) =>
+{
+    if (!AdminAccess.IsAdmin(context.User)) return Results.Forbid();
+    var recipients = await (from subscription in db.BrowserPushSubscriptions.AsNoTracking()
+        join user in db.Users.AsNoTracking() on subscription.NationalId equals user.NationalId
+        group user by new { user.NationalId, user.DisplayName, user.Title, user.OrganizationUnit, user.Role } into group
+        orderby group.Key.DisplayName
+        select new { nationalId = group.Key.NationalId, displayName = group.Key.DisplayName, title = group.Key.Title ?? "", organizationUnit = group.Key.OrganizationUnit, role = group.Key.Role })
+        .ToListAsync(context.RequestAborted);
+    return Results.Ok(recipients);
+});
+app.MapPost("/api/admin/browser-notifications", async (JsonElement request, HttpContext context, AppDb db) =>
+{
+    if (!AdminAccess.IsAdmin(context.User)) return Results.Forbid();
+    var title = request.TryGetProperty("title", out var titleValue) ? titleValue.GetString()?.Trim() ?? "" : "";
+    var text = request.TryGetProperty("text", out var textValue) ? textValue.GetString()?.Trim() ?? "" : "";
+    var ids = request.TryGetProperty("nationalIds", out var idsValue) && idsValue.ValueKind == JsonValueKind.Array
+        ? idsValue.EnumerateArray().Where(value => value.ValueKind == JsonValueKind.String).Select(value => value.GetString() ?? "").Where(value => value.Length > 0).Distinct().ToList()
+        : new List<string>();
+    if (string.IsNullOrWhiteSpace(title) || title.Length > 100 || string.IsNullOrWhiteSpace(text) || text.Length > 2000 || ids.Count == 0 || ids.Count > 5000)
+        return Results.BadRequest(new { error = "عنوان، متن و حداقل یک گیرنده معتبر وارد کنید؛ عنوان حداکثر ۱۰۰ و متن حداکثر ۲۰۰۰ نویسه باشد." });
+    var ct = context.RequestAborted;
+    var subscribed = await db.BrowserPushSubscriptions.AsNoTracking().Where(item => ids.Contains(item.NationalId)).Select(item => item.NationalId).Distinct().ToListAsync(ct);
+    if (subscribed.Count == 0) return Results.Conflict(new { error = "هیچ‌یک از کاربران انتخاب‌شده اشتراک اعلان فعال ندارد." });
+    var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    foreach (var nationalId in subscribed)
+        db.BrowserPushQueue.Add(new BrowserPushQueueItem { NationalId = nationalId, Title = title, Text = text, Url = "/", Status = "pending", CreatedAtUnixMs = now, NextAttemptAtUnixMs = now });
+    await db.SaveChangesAsync(ct);
+    return Results.Ok(new { selected = ids.Count, queued = subscribed.Count, withoutSubscription = ids.Count - subscribed.Count });
+});
 app.MapGet("/api/push/public-key", (IConfiguration configuration) =>
 {
     var publicKey = configuration["Push:PublicKey"] ?? configuration["PUSH_PUBLIC_KEY"];
