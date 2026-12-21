@@ -2639,7 +2639,7 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
     return () => controller.abort();
   }, [revision]);
 
-  useEffect(()=>{const ids=Array.from(new Set(submissions.filter(report=>resolutions.some(item=>item.id===report.resolutionId&&item.isSpecialTracking&&item.specialTrackingType==="provincial")).map(report=>report.resolutionId)));const controller=new AbortController();ids.forEach(id=>fetchApi(`/api/reports/performance/resolution-reviews?resolutionId=${id}`,{signal:controller.signal}).then(async response=>{if(!response.ok)throw Error();const result=await response.json();if(!controller.signal.aborted)setReviewData(current=>({...current,[id]:result}));}).catch(()=>{}));return()=>controller.abort();},[submissions,resolutions,reviewRevision]);
+  useEffect(()=>{const ids=Array.from(new Set(resolutions.filter(item=>item.isSpecialTracking&&item.specialTrackingType==="provincial"&&(submissions.some(report=>report.resolutionId===item.id)||(item.progress??[]).some(entry=>!!entry.reportText?.trim()))).map(item=>item.id)));const controller=new AbortController();ids.forEach(id=>fetchApi(`/api/reports/performance/resolution-reviews?resolutionId=${id}`,{signal:controller.signal}).then(async response=>{if(!response.ok)throw Error();const result=await response.json();if(!controller.signal.aborted)setReviewData(current=>({...current,[id]:result}));}).catch(()=>{}));return()=>controller.abort();},[submissions,resolutions,reviewRevision]);
   const [searchMatches, setSearchMatches] = useState<{term: string; ids: number[]}>({term:"",ids:[]});
   useEffect(() => {
     const term = resolutionQuery.trim();
