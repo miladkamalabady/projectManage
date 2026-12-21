@@ -322,7 +322,7 @@ export default function App() {
     if (!adminScope || tab === "my-performance" || (canManageDirectory&&tab==="groups") || (canManageMinisterCategories&&tab==="minister-categories")) return;
     if (adminScope === "council") {
       if (!["wall", "resolutions", "sessions", "archive", "execution-calendar", "reports"].includes(tab)) setTab("wall");
-      if (["special", "provincial", "bale", "quality", "backup"].includes(reportMainTab)) setReportMainTab("overview");
+      if (["special", "provincial", "bale", "quality", "backup", "browser-notifications"].includes(reportMainTab)) setReportMainTab("overview");
       return;
     }
     const home = adminScope === "provincial" ? "provincial-trips" : "special-followups";
@@ -2619,7 +2619,7 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
   const [personQuery, setPersonQuery] = useState("");
   const [presence,setPresence]=useState("all");
   const [reviewData,setReviewData]=useState<Record<number,{canReview:boolean;reviews:Record<string,Quality>}>>({});
-  const [evidence,setEvidence]=useState<{person:string;row:{resolutionId:number;number:string;reportId:number|null;quality:Quality|null;canReview:boolean}}|null>(null);
+  const [evidence,setEvidence]=useState<{person:string;row:{resolutionId:number;number:string;reportId:number|null;quality:Quality|null;canReview:boolean}}|null>(null);\n  useEffect(()=>{if(!expanded)return;const controller=new AbortController();setReviewData(current=>({...current,[expanded]:current[expanded]??{canReview:false,reviews:{}}}));fetchApi(`/api/reports/performance/resolution-reviews?resolutionId=${expanded}`,{signal:controller.signal}).then(async response=>{if(!response.ok)throw Error();const result=await response.json();if(!controller.signal.aborted)setReviewData(current=>({...current,[expanded]:result}));}).catch(()=>{});return()=>controller.abort();},[expanded,revision]);
 
   useEffect(() => {
     const controller = new AbortController();
