@@ -688,9 +688,9 @@ app.MapGet("/api/admin/browser-notifications/recipients", async (HttpContext con
     if (!AdminAccess.IsAdmin(context.User)) return Results.Forbid();
     var recipients = await (from subscription in db.BrowserPushSubscriptions.AsNoTracking()
         join user in db.Users.AsNoTracking() on subscription.NationalId equals user.NationalId
-        group user by new { user.NationalId, user.DisplayName, user.Title, user.OrganizationUnit, user.Role } into group
-        orderby group.Key.DisplayName
-        select new { nationalId = group.Key.NationalId, displayName = group.Key.DisplayName, title = group.Key.Title ?? "", organizationUnit = group.Key.OrganizationUnit, role = group.Key.Role })
+        group user by new { user.NationalId, user.DisplayName, user.Title, user.OrganizationUnit, user.Role } into recipientGroup
+        orderby recipientGroup.Key.DisplayName
+        select new { nationalId = recipientGroup.Key.NationalId, displayName = recipientGroup.Key.DisplayName, title = recipientGroup.Key.Title ?? "", organizationUnit = recipientGroup.Key.OrganizationUnit, role = recipientGroup.Key.Role })
         .ToListAsync(context.RequestAborted);
     return Results.Ok(recipients);
 });
