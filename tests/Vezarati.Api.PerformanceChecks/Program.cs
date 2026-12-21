@@ -96,7 +96,18 @@ Check(!resolutionReviews.GetProperty("reviews").TryGetProperty("legacy:b", out _
     "A review of a previous legacy submission must not count for the current response");
 Check((await PerformanceReport.ResolutionReviews(Context(AdminAccess.Minister), db, 1)).GetType().Name == "NotFound",
     "Resolution reviews bypassed administrator scope");
+var pendingResolutions = Value(await PerformanceReport.PendingResolutionReviews(Context(), db));
+Check(pendingResolutions.GetProperty("1").GetInt32() == 2, "Pending list must count unreviewed latest modern and legacy reports");
+Check(pendingResolutions.TryGetProperty("8", out _) && !pendingResolutions.TryGetProperty("2", out _) && !pendingResolutions.TryGetProperty("7", out _),
+    "Pending list must include other resolutions with reports and omit resolutions without a report");
+var scopedPending = Value(await PerformanceReport.PendingResolutionReviews(Context(AdminAccess.Minister), db));
+Check(!scopedPending.TryGetProperty("1", out _), "Pending list bypassed administrator scope");
 await PerformanceReport.Review(Context(),db,new(1,"a",newDefaultReport.Id,"complete","تغییر توسط ادمین"));
+var currentLegacy = await db.Progress.SingleAsync(row => row.ResolutionId == 1 && row.NationalId == "b");
+await PerformanceReport.Review(Context(),db,new(1,"b",null,"acceptable","",currentLegacy.UpdatedAt));
+pendingResolutions = Value(await PerformanceReport.PendingResolutionReviews(Context(), db));
+Check(!pendingResolutions.TryGetProperty("1", out _), "Resolution with all latest responses reviewed remained in the pending list");
+
 resolutionReviews = Value(await PerformanceReport.ResolutionReviews(Context(), db, 1));
 Check(resolutionReviews.GetProperty("reviews").GetProperty(defaultReviewKey).GetProperty("grade").GetString() == "complete",
     "Manual review did not appear in resolution status");

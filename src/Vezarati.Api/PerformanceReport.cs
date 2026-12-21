@@ -243,6 +243,7 @@ static class PerformanceReport
         app.MapGet("/api/reports/performance/trend",PerformanceTrend.Read);
         app.MapGet("/api/reports/performance/export",Export);
         app.MapGet("/api/reports/performance/resolution-reviews", ResolutionReviews);
+        app.MapGet("/api/reports/performance/pending-resolution-reviews", PendingResolutionReviews);
         app.MapPut("/api/reports/performance/review",Review);
         app.MapPost("/api/reports/performance/send",PerformanceDelivery.Send);
         app.MapGet("/api/reports/performance/evidence",Evidence);
@@ -314,6 +315,51 @@ static class PerformanceReport
         return Results.Ok(new{text,submittedAt,approvalStatus=approval,attachments=files});
     }
 
+    public static async Task<IResult> PendingResolutionReviews(HttpContext context, AppDb db)
+    {
+        if (!AdminAccess.IsAdmin(context.User)) return Results.Forbid();
+        var ct = context.RequestAborted;
+        var reviewerId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var eligible = AdminAccess.Filter(db.Resolutions.AsNoTracking(), context.User, db)
+            .Where(item => !item.IsArchived && !item.IsForInformation && !item.IsCommitteeDraft && item.Status != "cancelled")
+            .Select(item => item.Id);
+        var reports = db.ResolutionReports.AsNoTracking().Where(report =>
+            eligible.Contains(report.ResolutionId) && report.NationalId != reviewerId && report.Text.Trim() != "");
+        var latest = await reports.Where(report => !reports.Any(newer =>
+                newer.ResolutionId == report.ResolutionId && newer.NationalId == report.NationalId &&
+                (newer.SubmittedAt > report.SubmittedAt || (newer.SubmittedAt == report.SubmittedAt && newer.Id > report.Id))))
+            .Select(report => new { report.ResolutionId, report.Id }).ToListAsync(ct);
+        var legacy = await db.Progress.AsNoTracking()
+            .Where(row => eligible.Contains(row.ResolutionId) && row.NationalId != reviewerId && row.ReportText.Trim() != "" &&
+                !reports.Any(report => report.ResolutionId == row.ResolutionId && report.NationalId == row.NationalId))
+            .Select(row => new { row.ResolutionId, row.NationalId, row.UpdatedAt }).ToListAsync(ct);
+        var candidates = latest.Select(row => (row.ResolutionId, Key: Prefix + "report:" + row.Id))
+            .Concat(legacy.Select(row => (row.ResolutionId,
+                Key: Prefix + "legacy:" + row.ResolutionId + ":" + row.NationalId + ":" + row.UpdatedAt.UtcTicks)))
+            .ToList();
+        var assessed = new HashSet<string>();
+        foreach (var keys in candidates.Select(row => row.Key).Chunk(1000))
+        {
+            var settings = await db.Settings.AsNoTracking().Where(row => keys.Contains(row.Key)).ToListAsync(ct);
+            foreach (var setting in settings)
+                if (ReadManualQuality(setting.Value) is not null) assessed.Add(setting.Key);
+        }
+
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Ok(candidates.Where(row => !assessed.Contains(row.Key))
+            .GroupBy(row => row.ResolutionId).ToDictionary(group => group.Key, group => group.Count()));
+    }
+
+    private static Quality? ReadManualQuality(string value)
+    {
+        try
+        {
+            var quality = JsonSerializer.Deserialize<Quality>(value);
+            return quality is not null && !string.IsNullOrWhiteSpace(quality.ReviewerId) ? quality : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
     public static async Task<IResult> ResolutionReviews(HttpContext context, AppDb db, int resolutionId)
     {
         if (!AdminAccess.IsAdmin(context.User)) return Results.Forbid();
@@ -335,15 +381,7 @@ static class PerformanceReport
         var settings = await db.Settings.AsNoTracking().Where(row => storedKeys.Contains(row.Key)).ToListAsync(ct);
         var reviews = new Dictionary<string, Quality>();
         foreach (var setting in settings)
-        {
-            try
-            {
-                var quality = JsonSerializer.Deserialize<Quality>(setting.Value);
-                if (quality is not null && !string.IsNullOrWhiteSpace(quality.ReviewerId))
-                    reviews[keys[setting.Key]] = quality;
-            }
-            catch (JsonException) { }
-        }
+            if (ReadManualQuality(setting.Value) is { } quality) reviews[keys[setting.Key]] = quality;
         context.Response.Headers.CacheControl = "no-store";
         return Results.Ok(new { canReview, reviews });
     }
