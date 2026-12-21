@@ -2618,7 +2618,7 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
   const [resolutionQuery, setResolutionQuery] = useState("");
   const [personQuery, setPersonQuery] = useState("");
   const [presence,setPresence]=useState("all");
-  useEffect(()=>{if(!expanded)return;const controller=new AbortController();setReviewData(current=>({...current,[expanded]:current[expanded]??{canReview:false,reviews:{}}}));fetchApi(`/api/reports/performance/resolution-reviews?resolutionId=${expanded}`,{signal:controller.signal}).then(async response=>{if(!response.ok)throw Error();const result=await response.json();if(!controller.signal.aborted)setReviewData(current=>({...current,[expanded]:result}));}).catch(()=>{});return()=>controller.abort();},[expanded,revision]);
+
   const [reviewData,setReviewData]=useState<Record<number,{canReview:boolean;reviews:Record<string,Quality>}>>({});
   const [evidence,setEvidence]=useState<{person:string;row:{resolutionId:number;number:string;reportId:number|null;quality:Quality|null;canReview:boolean}}|null>(null);
 
