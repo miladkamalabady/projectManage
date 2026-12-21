@@ -276,6 +276,8 @@ export default function App() {
   const [resolutionReportPeopleQuery, setResolutionReportPeopleQuery] = useState("");
   const [resolutionOptionsPage, setResolutionOptionsPage] = useState(1);
   const [resolutionReportType, setResolutionReportType] = useState("all");
+  const [evaluationFrom, setEvaluationFrom] = useState("");
+  const [evaluationTo, setEvaluationTo] = useState("");
   const [pendingResolutionOnly, setPendingResolutionOnly] = useState(false);
   const [pendingResolutionCounts, setPendingResolutionCounts] = useState<Record<string, number> | null>(null);
   const [pendingResolutionError, setPendingResolutionError] = useState("");
@@ -2011,14 +2013,16 @@ export default function App() {
       const type = !item.isSpecialTracking ? "standard" : item.specialTrackingType === "provincial" ? "provincial" : "minister";
       return !item.isArchived && !item.isCommitteeDraft &&
         (!pendingResolutionOnly || Boolean(pendingResolutionCounts?.[item.id])) &&
+        (!evaluationFrom || Boolean(item.meetingDate && item.meetingDate.slice(0,10) >= evaluationFrom)) &&
+        (!evaluationTo || Boolean(item.meetingDate && item.meetingDate.slice(0,10) <= evaluationTo)) &&
         (resolutionReportType === "all" || resolutionReportType === type) &&
         (!reportPriority || (item.priority ?? "عادی") === reportPriority);
     });
-  }, [reportResolutions, resolutionReportLookupQuery, reportSearchItems, resolutionReportType, reportPriority, pendingResolutionOnly, pendingResolutionCounts]);
+  }, [reportResolutions, resolutionReportLookupQuery, reportSearchItems, resolutionReportType, reportPriority, pendingResolutionOnly, pendingResolutionCounts, evaluationFrom, evaluationTo]);
   const resolutionOptionsLastPage = Math.max(1, Math.ceil(matchingResolutionReportOptions.length / 10));
   const resolutionOptionsCurrentPage = Math.min(resolutionOptionsPage, resolutionOptionsLastPage);
   const resolutionReportOptions = matchingResolutionReportOptions.slice((resolutionOptionsCurrentPage - 1) * 10, resolutionOptionsCurrentPage * 10);
-  useEffect(() => { setResolutionOptionsPage(1); }, [resolutionReportLookupQuery, resolutionReportType, reportPriority, pendingResolutionOnly]);
+  useEffect(() => { setResolutionOptionsPage(1); }, [resolutionReportLookupQuery, resolutionReportType, reportPriority, pendingResolutionOnly, evaluationFrom, evaluationTo]);
 
   useEffect(() => {
     if (tab !== "reports" || reportMainTab !== "resolution" || selectedResolutionReportId === null) return;
@@ -2532,6 +2536,7 @@ onChange={event=>void changeDirectoryRole(user,event.target.value)}>
           </div><small className="data-quality-footnote">مبنای شمارش: {dataQualityReport.usersTotal} کاربر و {dataQualityReport.resolutionsTotal} مصوبهٔ فعال · آخرین بررسی: {formatDateTime(dataQualityReport.checkedAt)}</small></>}
         </section>
         <section className="panel backup-management-panel"><div className="section-head"><div><h2>ذخیره و بازیابی اطلاعات</h2><p>نسخهٔ پشتیبان روزانه به‌طور خودکار تهیه می‌شود؛ از همین بخش می‌توانید نسخهٔ دستی بسازید یا اطلاعات را بازیابی کنید.</p></div><button type="button" className="secondary" disabled={backupsLoading||backupBusy} onClick={()=>void loadDatabaseBackups()}>{backupsLoading?"در حال دریافت…":"به‌روزرسانی فهرست"}</button></div><div className="backup-action-grid"><article><div className="backup-action-icon"><Archive size={20}/></div><div><h3>تهیه نسخهٔ پشتیبان</h3><p>نسخهٔ پشتیبان روی سرور ذخیره می‌شود و در فهرست پایین نمایش داده خواهد شد.</p><button type="button" className="primary" disabled={backupBusy} onClick={()=>void createDatabaseBackup()}>{backupBusy?"در حال آماده‌سازی…":"تهیه نسخهٔ پشتیبان"}</button></div></article><article><div className="backup-action-icon restore"><Upload size={20}/></div><div><h3>بازیابی نسخهٔ پشتیبان</h3><p>از فهرست نسخه‌های موجود، مورد دلخواه را انتخاب کنید.</p><small>بازیابی، اطلاعات فعلی را جایگزین می‌کند و پس از آن صفحه تازه‌سازی می‌شود.</small></div></article></div><div className="notice backup-warning"><b>نکته:</b> نسخه‌های روزانه ساعت ۲ بامداد تهیه و تا ۳۰ روز نگهداری می‌شوند. فایل‌های پیوست در نسخهٔ پشتیبان نیستند. کاربر سرویس پایگاه داده باید به پوشهٔ پشتیبان دسترسی داشته باشد.</div><div className="backup-list-head"><h3>نسخه‌های ذخیره‌شده</h3><span className="counter">{databaseBackups.length} نسخه</span></div>{backupsLoading?<div className="report-empty">در حال دریافت فهرست نسخه‌های پشتیبان…</div>:databaseBackups.length?<div className="backup-list">{databaseBackups.map(file=><article className="backup-list-item" key={file.fileName}><div><b>{file.source==="روزانه"?"پشتیبان روزانه":"پشتیبان دستی"}</b><small>{formatDateTime(file.createdAt)}</small><small>{new Intl.NumberFormat("fa-IR",{maximumFractionDigits:1}).format(file.sizeBytes/1024/1024)} مگابایت</small></div><button type="button" className="danger" disabled={backupBusy} onClick={()=>void restoreDatabaseBackup(file.fileName)}>{backupBusy?"در حال بازیابی…":"بازگردانی این نسخه"}</button></article>)}</div>:<div className="report-empty">هنوز نسخهٔ پشتیبانی ذخیره نشده است.</div>}</section><section className="panel resolution-report-dashboard"><div className="individual-report-head"><div><h2>گزارش وضعیت یک مصوبه</h2><p>مصوبه را انتخاب کنید تا مشخص شود چه کسانی گزارش داده‌اند و چه کسانی هنوز گزارشی ثبت نکرده‌اند.</p></div></div><label>نوع مصوبه<select value={resolutionReportType} onChange={event=>{setResolutionReportType(event.target.value);setSelectedResolutionReportId(null);}}><option value="all">همه انواع</option><option value="standard">جلسه شورای معاونان</option><option value="minister">پیگیری وزیر</option><option value="provincial">سفر استانی</option></select></label>
+          <div className="status-toolbar"><label>از تاریخ جلسه/درخواست<DatePicker calendar={persian} locale={persian_fa} value={evaluationFrom?new Date(evaluationFrom+"T12:00:00"):null} onChange={date=>{setEvaluationFrom(date?localDateKey(date.toDate()):"");setSelectedResolutionReportId(null);}}/></label><label>تا تاریخ جلسه/درخواست<DatePicker calendar={persian} locale={persian_fa} value={evaluationTo?new Date(evaluationTo+"T12:00:00"):null} onChange={date=>{setEvaluationTo(date?localDateKey(date.toDate()):"");setSelectedResolutionReportId(null);}}/></label><button type="button" className="secondary" onClick={()=>{setEvaluationFrom("");setEvaluationTo("");setSelectedResolutionReportId(null);}}>پاک‌کردن بازه تاریخ</button></div>
           <div className="resolution-report-filter"><button type="button" className={pendingResolutionOnly ? "active" : ""} aria-pressed={pendingResolutionOnly} onClick={()=>{
             setPendingResolutionCounts(null);
             setPendingResolutionError("");
