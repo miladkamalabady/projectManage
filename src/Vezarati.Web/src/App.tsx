@@ -2616,6 +2616,8 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
   const [resolutionQuery, setResolutionQuery] = useState("");
   const [personQuery, setPersonQuery] = useState("");
   const [presence,setPresence]=useState("all");
+  const [reviewData,setReviewData]=useState<Record<number,{canReview:boolean;reviews:Record<string,Quality>}>>({});
+  const [evidence,setEvidence]=useState<{person:string;row:{resolutionId:number;number:string;reportId:number|null;quality:Quality|null;canReview:boolean}}|null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -2631,6 +2633,7 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
     return () => controller.abort();
   }, [revision]);
 
+  useEffect(()=>{const ids=Array.from(new Set(submissions.filter(report=>resolutions.some(item=>item.id===report.resolutionId&&item.isSpecialTracking&&item.specialTrackingType==="provincial")).map(report=>report.resolutionId)));const controller=new AbortController();ids.forEach(id=>fetchApi(`/api/reports/performance/resolution-reviews?resolutionId=${id}`,{signal:controller.signal}).then(async response=>{if(!response.ok)throw Error();const result=await response.json();if(!controller.signal.aborted)setReviewData(current=>({...current,[id]:result}));}).catch(()=>{}));return()=>controller.abort();},[submissions,resolutions]);
   const [searchMatches, setSearchMatches] = useState<{term: string; ids: number[]}>({term:"",ids:[]});
   useEffect(() => {
     const term = resolutionQuery.trim();
@@ -2741,10 +2744,12 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
             {visibleReports.map(report => <article className="submitted-report-entry" key={report.id}>
               <b>{report.userName}</b><small>{formatDateTime(report.submittedAt)}</small><p>{report.text}</p>
               {report.attachments?.map(file => <AttachmentLink fileName={file.originalName} className="special-followup-report-file" key={file.id} href={`/api/attachments/${file.id}`} target="_blank" rel="noreferrer">{file.originalName}</AttachmentLink>)}
+              <button type="button" className="secondary" disabled={!reviewData[item.id]?.canReview} onClick={()=>setEvidence({person:report.nationalId,row:{resolutionId:item.id,number:item.number,reportId:report.id,quality:reviewData[item.id]?.reviews?.[`report:${report.id}`]??null,canReview:!!reviewData[item.id]?.canReview}})}>{reviewData[item.id]?.reviews?.[`report:${report.id}`]?"ویرایش ارزیابی":"ارزیابی پاسخ"}</button>
             </article>)}
             {visibleLegacy.map(report => <article className="submitted-report-entry" key={report.nationalId}>
               <b>{people.find(person => person.id === report.nationalId)?.name || report.nationalId}</b>
               <small>{formatDateTime(report.updatedAt)}</small><p>{report.reportText}</p>
+              <button type="button" className="secondary" disabled={!reviewData[item.id]?.canReview} onClick={()=>setEvidence({person:report.nationalId,row:{resolutionId:item.id,number:item.number,reportId:null,quality:reviewData[item.id]?.reviews?.[`legacy:${report.nationalId}`]??null,canReview:!!reviewData[item.id]?.canReview}})}>{reviewData[item.id]?.reviews?.[`legacy:${report.nationalId}`]?"ویرایش ارزیابی":"ارزیابی پاسخ"}</button>
             </article>)}
             {visibleReports.length + visibleLegacy.length === 0 && <small>گزارشی ثبت نشده است.</small>}
           </details>}</td>
