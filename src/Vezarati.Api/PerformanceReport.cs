@@ -242,6 +242,7 @@ static class PerformanceReport
         app.MapGet("/api/reports/performance/me",Self);
         app.MapGet("/api/reports/performance/trend",PerformanceTrend.Read);
         app.MapGet("/api/reports/performance/export",Export);
+        app.MapGet("/api/reports/performance/resolution-reviews", ResolutionReviews);
         app.MapPut("/api/reports/performance/review",Review);
         app.MapPost("/api/reports/performance/send",PerformanceDelivery.Send);
         app.MapGet("/api/reports/performance/evidence",Evidence);
@@ -313,6 +314,40 @@ static class PerformanceReport
         return Results.Ok(new{text,submittedAt,approvalStatus=approval,attachments=files});
     }
 
+    public static async Task<IResult> ResolutionReviews(HttpContext context, AppDb db, int resolutionId)
+    {
+        if (!AdminAccess.IsAdmin(context.User)) return Results.Forbid();
+        var ct = context.RequestAborted;
+        var work = await AdminAccess.Filter(db.Resolutions, context.User, db)
+            .Where(item => item.Id == resolutionId && !item.IsArchived)
+            .Select(item => new { item.IsForInformation, item.IsCommitteeDraft, item.Status })
+            .SingleOrDefaultAsync(ct);
+        if (work is null) return Results.NotFound();
+        var canReview = !work.IsForInformation && !work.IsCommitteeDraft && work.Status != "cancelled";
+        var reports = await db.ResolutionReports.AsNoTracking().Where(report => report.ResolutionId == resolutionId)
+            .Select(report => report.Id).ToListAsync(ct);
+        var legacy = await db.Progress.AsNoTracking().Where(row => row.ResolutionId == resolutionId && row.ReportText != "")
+            .Select(row => new { row.NationalId, row.UpdatedAt }).ToListAsync(ct);
+        var keys = reports.ToDictionary(id => Prefix + "report:" + id, id => "report:" + id);
+        foreach (var row in legacy)
+            keys[Prefix + "legacy:" + resolutionId + ":" + row.NationalId + ":" + row.UpdatedAt.UtcTicks] = "legacy:" + row.NationalId;
+        var storedKeys = keys.Keys.ToList();
+        var settings = await db.Settings.AsNoTracking().Where(row => storedKeys.Contains(row.Key)).ToListAsync(ct);
+        var reviews = new Dictionary<string, Quality>();
+        foreach (var setting in settings)
+        {
+            try
+            {
+                var quality = JsonSerializer.Deserialize<Quality>(setting.Value);
+                if (quality is not null && !string.IsNullOrWhiteSpace(quality.ReviewerId))
+                    reviews[keys[setting.Key]] = quality;
+            }
+            catch (JsonException) { }
+        }
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Ok(new { canReview, reviews });
+    }
+
     public static async Task<IResult> Review(HttpContext context,AppDb db,ReviewRequest request)
     {
         if(!AdminAccess.IsAdmin(context.User))return Results.Forbid();
@@ -339,6 +374,7 @@ static class PerformanceReport
         await db.SaveChangesAsync(ct);return Results.Ok(quality);
     }
 }
+
 
 
 

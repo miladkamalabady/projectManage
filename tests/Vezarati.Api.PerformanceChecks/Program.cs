@@ -88,7 +88,18 @@ PerformanceReport.RegisterInitialQuality(db,newDefaultReport);await db.SaveChang
 var defaultSnapshot=await PerformanceReport.Read(db,Context().User,start,end,null,CancellationToken.None);
 var defaultSubmission=defaultSnapshot.Reports.Single(report=>report.Id==newDefaultReport.Id);
 Check(defaultSnapshot.Reviews[defaultSubmission.Key].Grade=="acceptable"&&PerformanceReport.QualityScore(defaultSnapshot.Reviews[defaultSubmission.Key].Grade)==70,"New reports must have persisted acceptable quality");
+var defaultReviewKey = "report:" + newDefaultReport.Id;
+var resolutionReviews = Value(await PerformanceReport.ResolutionReviews(Context(), db, 1));
+Check(!resolutionReviews.GetProperty("reviews").TryGetProperty(defaultReviewKey, out _),
+    "Default quality must not count as a manual review");
+Check(!resolutionReviews.GetProperty("reviews").TryGetProperty("legacy:b", out _),
+    "A review of a previous legacy submission must not count for the current response");
+Check((await PerformanceReport.ResolutionReviews(Context(AdminAccess.Minister), db, 1)).GetType().Name == "NotFound",
+    "Resolution reviews bypassed administrator scope");
 await PerformanceReport.Review(Context(),db,new(1,"a",newDefaultReport.Id,"complete","تغییر توسط ادمین"));
+resolutionReviews = Value(await PerformanceReport.ResolutionReviews(Context(), db, 1));
+Check(resolutionReviews.GetProperty("reviews").GetProperty(defaultReviewKey).GetProperty("grade").GetString() == "complete",
+    "Manual review did not appear in resolution status");
 defaultSnapshot=await PerformanceReport.Read(db,Context().User,start,end,null,CancellationToken.None);
 Check(defaultSnapshot.Reviews[defaultSubmission.Key].Grade=="complete","Admin must be able to override default quality");
 var recurring=Work(910,22);recurring.RequiresPeriodicReport=true;recurring.ReportFrequency="weekly";recurring.Status="completed";
@@ -499,6 +510,7 @@ using(var tripChangesDb=new AppDb(new DbContextOptionsBuilder<AppDb>().UseInMemo
  Check(BaleMessageText.ForAssignment(confirmedWork,"همراه اول").Contains("بخش: مصوبات استانی"),"Provincial Bale source missing");Check(BaleMessageText.ForAssignment(new Resolution{IsSpecialTracking=true,SpecialTrackingType="minister"},"نام").Contains("بخش: دستورات ویژه وزیر"),"Minister Bale source missing");Check(BaleMessageText.ForAssignment(new Resolution(),"نام").Contains("بخش: مصوبات شورای معاونین"),"Council Bale source missing");
 }
 Console.WriteLine("PASS: score calculations, quality/scope protection, Bale delivery, self-only scorecards, all-page XLSX/print exports and chart totals.");
+
 
 
 
