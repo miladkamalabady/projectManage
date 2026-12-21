@@ -2615,6 +2615,7 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
   const [pole, setPole] = useState("");
   const [resolutionQuery, setResolutionQuery] = useState("");
   const [personQuery, setPersonQuery] = useState("");
+  const [presence,setPresence]=useState("all");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -2675,11 +2676,11 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
         id, name: peopleById.get(id)?.displayName || reportNames.get(id) || id,
         title: peopleById.get(id)?.title ?? "",
       }));
-      const reportedPeople = new Set(reportEntries.map(report => report.nationalId));
+      const reportedPeople = new Set([...reportEntries.filter(report=>!!report.text?.trim()).map(report => report.nationalId),...(item.submittedReportNationalIds??[]),...(item.progress??[]).filter(entry=>entry.hasSubmittedReport||!!entry.reportText?.trim()).map(entry=>entry.nationalId)]);
       const legacy = (item.progress ?? []).filter(entry => entry.reportText?.trim() && !reportedPeople.has(entry.nationalId));
       return {
         item, trip:trips.find(trip=>trip.id===item.provincialTripId), pole: item.provincialPoleName || poleByProvince.get(item.province ?? "") || "",
-        people, reportEntries, legacy,
+        people, reportEntries, legacy, reportedPeople,
       };
     }).sort((a, b) => b.item.meetingDate.localeCompare(a.item.meetingDate) || b.item.id - a.item.id);
   }, [resolutions, submissions, groups, users, poles,trips]);
@@ -2693,9 +2694,9 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
     (!companionQuery||row.trip?.companions?.some(person=>normalized(person.name+" "+(person.nationalId??"")).includes(normalized(companionQuery))))&&
     (!province || row.item.province === province) && (!pole || row.pole === pole) &&
     (!taskTerm || normalized(`${row.item.id} ${row.item.number} ${row.item.text}`).includes(taskTerm) || (searchMatches.term === resolutionQuery.trim() && searchMatches.ids.includes(row.item.id))) &&
-    (!personTerm || row.people.some(person => normalized(`${person.name} ${person.title} ${person.id}`).includes(personTerm))));
+    ((presence==="all" && !personTerm) || ((presence==="all" || !row.item.isCommitteeDraft) && row.people.some(person => (!personTerm || normalized(`${person.name} ${person.title} ${person.id}`).includes(personTerm)) && (presence==="all" || (presence==="has" ? row.reportedPeople.has(person.id) : !row.reportedPeople.has(person.id)))))));
   const [page, setPage] = useState(1);
-  useEffect(()=>setPage(1),[province,pole,resolutionQuery,personQuery,companionQuery]);
+  useEffect(()=>setPage(1),[province,pole,resolutionQuery,personQuery,companionQuery,presence]);
   const pageRows = filtered.slice((page-1)*50,page*50);
   const pageIds = pageRows.map(row=>row.item.id).join(",");
   useEffect(()=>{ onRequestTexts(pageIds ? pageIds.split(",").map(Number) : []); },[pageIds,onRequestTexts]);
@@ -2718,22 +2719,22 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
       </select></label>
       <label>مصوبه<input value={resolutionQuery} onChange={event => setResolutionQuery(event.target.value)} placeholder="شماره، شناسه یا متن مصوبه"/></label>
       <label>همراه وزیر<input value={companionQuery} onChange={event=>setCompanionQuery(event.target.value)} placeholder="نام همراه یا کد ملی"/></label>
-      <label>شخص<input value={personQuery} onChange={event => setPersonQuery(event.target.value)} placeholder="نام، سمت یا کد ملی"/></label>
-      <button type="button" className="secondary" onClick={() => { setProvince(""); setPole(""); setResolutionQuery(""); setPersonQuery("");setCompanionQuery(""); }}>پاک‌کردن فیلترها</button>
+      <label>وضعیت گزارش<select value={presence} onChange={event=>setPresence(event.target.value)}><option value="all">همه</option><option value="has">گزارش داده‌اند</option><option value="missing">گزارش نداده‌اند</option></select></label><label>شخص<input value={personQuery} onChange={event => setPersonQuery(event.target.value)} placeholder="نام، سمت یا کد ملی"/></label>
+      <button type="button" className="secondary" onClick={() => { setProvince(""); setPole(""); setResolutionQuery(""); setPersonQuery("");setCompanionQuery("");setPresence("all"); }}>پاک‌کردن فیلترها</button>
     </div>
     {filtered.length ? <div className="table-wrap"><table>
       <thead><tr><th>سفر / توضیحات / همراهان</th><th>استان و قطب</th><th>مصوبه</th><th>اشخاص مرتبط</th><th>وضعیت</th><th>گزارش‌های ثبت‌شده</th></tr></thead>
-      <tbody>{pageRows.map(({ item,trip, pole, people, reportEntries, legacy }) => {
+      <tbody>{pageRows.map(({ item,trip, pole, people, reportEntries, legacy, reportedPeople }) => {
         const status = item.isCommitteeDraft && item.dueDate && item.dueDate < tehranDate() ? "closed" : item.status;
-        const visiblePeople = personTerm ? people.filter(person => normalized(`${person.name} ${person.title} ${person.id}`).includes(personTerm)) : people;
+        const visiblePeople = people.filter(person=>(!personTerm||normalized(`${person.name} ${person.title} ${person.id}`).includes(personTerm))&&(presence==="all"||(presence==="has"?reportedPeople.has(person.id):!reportedPeople.has(person.id))));
         const ids = new Set(visiblePeople.map(person => person.id));
-        const visibleReports = reportEntries.filter(report => !personTerm || ids.has(report.nationalId));
-        const visibleLegacy = legacy.filter(report => !personTerm || ids.has(report.nationalId));
+        const visibleReports = reportEntries.filter(report => ids.has(report.nationalId));
+        const visibleLegacy = legacy.filter(report => ids.has(report.nationalId));
         return <tr key={item.id}>
           <td><b>{trip?.title}</b>{formatDate(item.meetingDate, item.meetingDateJalali)}<small>{trip?.tripType==="external"?"سفرهای برون دستگاهی":"سفرهای استانی"}</small><p style={{whiteSpace:"pre-wrap"}}>{trip?.description}</p><small>همراهان: {trip?.companions?.map(person=>person.name).join("، ")||"—"}</small></td>
           <td>{item.province || "—"}<small>{pole || "قطب ثبت نشده"}</small></td>
           <td><b>{item.isCommitteeDraft ? "مصوبه کمیته" : "مصوبه سفر"} {item.number}</b><small>شناسه {number.format(item.id)}</small>{item.hasLoadedText===false?"در حال دریافت متن…":item.text}</td>
-          <td>{item.publishToAll && !personTerm ? "همهٔ کاربران" : visiblePeople.map(person => person.name).join("، ") || "—"}</td>
+          <td>{item.publishToAll && !personTerm && presence==="all" ? "همهٔ کاربران" : visiblePeople.map(person => person.name).join("، ") || "—"}</td>
           <td><span className={`status ${status}`}>{labels[status] || status}</span></td>
           <td>{item.isCommitteeDraft ? "—" : loading ? "در حال دریافت…" : submissionsError ? "دریافت گزارش‌ها ناموفق بود" : <details>
             <summary>مشاهده ({number.format(visibleReports.length + visibleLegacy.length)})</summary>
