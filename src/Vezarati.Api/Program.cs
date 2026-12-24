@@ -1100,7 +1100,7 @@ app.MapPost("/api/resolutions", async (ResolutionCreate request, AppDb db, HttpC
     var recipientIds = requestedPeople.ToHashSet();
     var groupIdsToNotify = (request.GroupIds ?? (request.GroupId.HasValue ? [request.GroupId.Value] : [])).Distinct().ToHashSet();
     recipientIds.UnionWith(await db.GroupMembers.Where(member => groupIdsToNotify.Contains(member.GroupId)).Select(member => member.NationalId).ToListAsync());
-    if (record.PublishToAll) recipientIds.UnionWith(await db.Users.Select(person => person.NationalId).ToListAsync());
+    if (record.PublishToAll && !(record.IsSpecialTracking && record.SpecialTrackingType == "provincial")) recipientIds.UnionWith(await db.Users.Select(person => person.NationalId).ToListAsync());
     var recipientIdList = recipientIds.ToList();
     var recipientProfiles = await db.Users.AsNoTracking()
         .Where(person => recipientIdList.Contains(person.NationalId))
@@ -1189,7 +1189,7 @@ app.MapPut("/api/resolutions/{id:int}", async (int id, ResolutionCreate request,
     await db.SaveChangesAsync();
     var newRecipients = requestedPeople.ToHashSet();
     newRecipients.UnionWith(await db.GroupMembers.Where(member => groupIds.Contains(member.GroupId)).Select(member => member.NationalId).ToListAsync());
-    if (request.PublishToAll && (!wasPublic || wasInformationOnly)) newRecipients.UnionWith(await db.Users.Select(person => person.NationalId).ToListAsync());
+    if (request.PublishToAll && !(record.IsSpecialTracking && record.SpecialTrackingType == "provincial") && (!wasPublic || wasInformationOnly)) newRecipients.UnionWith(await db.Users.Select(person => person.NationalId).ToListAsync());
     var newlyAssigned = record.IsForInformation ? new List<string>() : (wasInformationOnly ? newRecipients : newRecipients.Except(priorRecipients)).ToList();
     var recipientProfiles = await db.Users.AsNoTracking().Where(person => newlyAssigned.Contains(person.NationalId)).ToListAsync();
     var recipientAccounts = await db.Users.AsNoTracking().Where(user => newlyAssigned.Contains(user.NationalId)).ToListAsync();
