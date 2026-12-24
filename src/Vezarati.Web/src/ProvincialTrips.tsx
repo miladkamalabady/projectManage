@@ -128,6 +128,7 @@ export function ProvincialTrips({ api, admin, onCreate, renderItems, renderPrint
   const [trips, setTrips] = useState<Trip[]>([]);
   const [poles, setPoles] = useState<Pole[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [tripQuery, setTripQuery] = useState("");
   const [editing, setEditing] = useState<Trip | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -155,9 +156,10 @@ export function ProvincialTrips({ api, admin, onCreate, renderItems, renderPrint
     </div>
     {error && <p className="notice" role="alert">{error}</p>}
     {loading && <p role="status">در حال دریافت سفرها…</p>}
+    {admin && <label>جستجوی سفر<input value={tripQuery} onChange={event=>setTripQuery(event.target.value)} placeholder="عنوان، استان یا توضیحات سفر"/></label>}
     <label>سفر<select value={selectedId ?? ""} onChange={event => { setSelectedId(Number(event.target.value) || null); setEditing(null); setError(""); }}>
       <option value="">سوابق سفرهای پیشین</option>
-      {trips.map(trip => <option key={trip.id} value={trip.id}>{trip.title} · {trip.province} · {formatDate(trip.startDate)}</option>)}
+      {trips.filter(trip=>trip.id===selectedId || !tripQuery.trim() || `${trip.title} ${trip.province} ${trip.description??""} ${trip.startDate}`.toLocaleLowerCase("fa").includes(tripQuery.trim().toLocaleLowerCase("fa"))).map(trip => <option key={trip.id} value={trip.id}>{trip.title} · {trip.province} · {formatDate(trip.startDate)}</option>)}
     </select></label>
     {editing && <form onSubmit={async event => {
       event.preventDefault();
