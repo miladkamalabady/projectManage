@@ -1723,7 +1723,7 @@ app.MapGet("/api/notifications", async (HttpContext context, AppDb db, ILogger<P
         var personalProgress = item.Progress.FirstOrDefault(progress => progress.NationalId == nationalId);
         if (personalProgress?.Status == "completed") continue;
         var assigned = nationalId == primaryAdminNationalId ||
-            (personalProgress is not null) ||
+            (personalProgress is not null && !(item.IsSpecialTracking && item.SpecialTrackingType == "provincial")) ||
             item.Assignments.Any(assignment => assignment.NationalId == nationalId) ||
             groupIds.Contains(item.GroupId ?? -1) || item.GroupAssignments.Any(group => groupIds.Contains(group.GroupId)) ||
             (item.PublishToAll && !(item.IsSpecialTracking && item.SpecialTrackingType == "provincial"));
