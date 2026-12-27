@@ -810,6 +810,7 @@ app.MapGet("/api/dashboard", async (HttpContext context, AppDb db, bool? details
     var mine = isAdmin ? records : records.Where(r => !r.IsArchived && r.Status != "cancelled" && (r.PublishToAll || (r.GroupId.HasValue && groupIds.Contains(r.GroupId.Value)) || r.GroupAssignments.Any(a => groupIds.Contains(a.GroupId)) || r.Assignments.Any(a => a.NationalId == id))).ToList();
     if (!isAdmin) foreach (var resolution in mine)
     {
+        resolution.IsAssignedToCurrentUser = resolution.Assignments.Any(assignment => assignment.NationalId == id) || (resolution.GroupId.HasValue && groupIds.Contains(resolution.GroupId.Value)) || resolution.GroupAssignments.Any(group => groupIds.Contains(group.GroupId));
         foreach (var progress in resolution.Progress.Where(progress => progress.NationalId != id)) { progress.ReportText = ""; progress.AdminFeedback = ""; progress.ApprovalStatus = "none"; progress.NationalId = ""; }
         foreach (var entry in resolution.Events) entry.NationalId = "";
         foreach (var assignment in resolution.Assignments) assignment.NationalId = "";
@@ -1041,6 +1042,7 @@ app.MapGet("/api/resolutions", async (HttpContext context, AppDb db, string? vie
     var mine = records.Where(r => !r.IsArchived && r.Status != "cancelled" && (r.PublishToAll || (r.GroupId.HasValue && groupIds.Contains(r.GroupId.Value)) || r.GroupAssignments.Any(a => groupIds.Contains(a.GroupId)) || r.Assignments.Any(a => a.NationalId == id))).ToList();
     foreach (var resolution in mine)
     {
+        resolution.IsAssignedToCurrentUser = resolution.Assignments.Any(assignment => assignment.NationalId == id) || (resolution.GroupId.HasValue && groupIds.Contains(resolution.GroupId.Value)) || resolution.GroupAssignments.Any(group => groupIds.Contains(group.GroupId));
         foreach (var progress in resolution.Progress.Where(progress => progress.NationalId != id)) { progress.ReportText = ""; progress.AdminFeedback = ""; progress.ApprovalStatus = "none"; progress.NationalId = ""; }
         foreach (var entry in resolution.Events) entry.NationalId = "";
         foreach (var assignment in resolution.Assignments) assignment.NationalId = "";
@@ -1239,7 +1241,7 @@ app.MapPatch("/api/resolutions/{id:int}/status", async (int id, ResolutionStatus
         var groupIds = await db.ResolutionGroups.Where(item => item.ResolutionId == id).Select(item => item.GroupId).ToListAsync();
         if (record.GroupId.HasValue) groupIds.Add(record.GroupId.Value);
         var inGroup = await db.GroupMembers.AnyAsync(member => member.NationalId == targetNationalId && groupIds.Contains(member.GroupId));
-        if (!assigned && !inGroup && !record.PublishToAll) return Results.BadRequest(new { error = "این فرد به مصوبه ارجاع نشده است." });
+        if (!assigned && !inGroup && !(record.PublishToAll && !(record.IsSpecialTracking && record.SpecialTrackingType == "provincial"))) return Results.BadRequest(new { error = "این فرد به مصوبه ارجاع نشده است." });
 
         var allowedIndividualStatuses = isAdmin ? new[] { "completed", "rejected", "in_progress" } : new[] { "completed", "in_progress" };
         if (!allowedIndividualStatuses.Contains(request.Status)) return Results.BadRequest(new { error = isAdmin ? "وضعیت فرد باید اجرا شده، رد شده یا در حال اجرا باشد." : "وضعیت شما باید اجرا شده یا در حال اجرا باشد." });
@@ -1300,7 +1302,7 @@ app.MapPost("/api/resolutions/{id:int}/events", async (int id, ResolutionEventCr
         var inGroup = await db.GroupMembers.AnyAsync(m => m.NationalId == nationalId &&
             ((resolution.GroupId.HasValue && m.GroupId == resolution.GroupId.Value) ||
              db.ResolutionGroups.Any(rg => rg.ResolutionId == id && rg.GroupId == m.GroupId)));
-        if (!direct && !inGroup && !resolution.PublishToAll) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (!direct && !inGroup && !(resolution.PublishToAll && !(resolution.IsSpecialTracking && resolution.SpecialTrackingType == "provincial"))) return Results.StatusCode(StatusCodes.Status403Forbidden);
     }
     var directoryUser = await db.Users.AsNoTracking().FirstOrDefaultAsync(user => user.NationalId == nationalId);
     var member = await db.GroupMembers.AsNoTracking().FirstOrDefaultAsync(user => user.NationalId == nationalId);
@@ -1369,7 +1371,7 @@ app.MapPost("/api/resolutions/{id:int}/completion-report", async (int id, HttpRe
     var inGroup = await db.GroupMembers.AnyAsync(member => member.NationalId == nationalId &&
         ((resolution.GroupId.HasValue && member.GroupId == resolution.GroupId.Value) ||
          db.ResolutionGroups.Any(group => group.ResolutionId == id && group.GroupId == member.GroupId)));
-    if (!direct && !inGroup && !resolution.PublishToAll && !await MinisterLiaisonAccess.CanRespond(db, context.User, id)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    if (!direct && !inGroup && !(resolution.PublishToAll && !(resolution.IsSpecialTracking && resolution.SpecialTrackingType == "provincial")) && !await MinisterLiaisonAccess.CanRespond(db, context.User, id)) return Results.StatusCode(StatusCodes.Status403Forbidden);
 
     var writtenPaths = new List<string>();
     var reportId = 0;
@@ -1433,7 +1435,7 @@ app.MapPost("/api/resolutions/{id:int}/reports", async (int id, HttpRequest http
     var inGroup = await db.GroupMembers.AnyAsync(member => member.NationalId == nationalId &&
         ((resolution.GroupId.HasValue && member.GroupId == resolution.GroupId.Value) ||
          db.ResolutionGroups.Any(group => group.ResolutionId == id && group.GroupId == member.GroupId)));
-    if (!direct && !inGroup && !resolution.PublishToAll && !await MinisterLiaisonAccess.CanRespond(db, context.User, id)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+    if (!direct && !inGroup && !(resolution.PublishToAll && !(resolution.IsSpecialTracking && resolution.SpecialTrackingType == "provincial")) && !await MinisterLiaisonAccess.CanRespond(db, context.User, id)) return Results.StatusCode(StatusCodes.Status403Forbidden);
     var form = httpRequest.HasFormContentType ? await httpRequest.ReadFormAsync(context.RequestAborted) : null;
     var request = form is null ? await httpRequest.ReadFromJsonAsync<ResolutionSubmissionRequest>(context.RequestAborted) : null;
     var text = (form is null ? request?.Text : form["text"].ToString())?.Trim() ?? "";
@@ -1724,7 +1726,7 @@ app.MapGet("/api/notifications", async (HttpContext context, AppDb db, ILogger<P
             (personalProgress is not null) ||
             item.Assignments.Any(assignment => assignment.NationalId == nationalId) ||
             groupIds.Contains(item.GroupId ?? -1) || item.GroupAssignments.Any(group => groupIds.Contains(group.GroupId)) ||
-            item.PublishToAll;
+            (item.PublishToAll && !(item.IsSpecialTracking && item.SpecialTrackingType == "provincial"));
         if (!assigned) continue;
         var overdue = item.DueDate!.Value < today;
         var type = overdue ? "overdue" : "deadline";
@@ -1810,7 +1812,7 @@ app.MapPost("/api/resolutions/{id:int}/attachments", async (int id, HttpRequest 
         var inGroup = await db.GroupMembers.AnyAsync(m => m.NationalId == nationalId &&
             ((resolution.GroupId.HasValue && m.GroupId == resolution.GroupId.Value) ||
              db.ResolutionGroups.Any(rg => rg.ResolutionId == id && rg.GroupId == m.GroupId)));
-        if (!direct && !inGroup && !resolution.PublishToAll) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        if (!direct && !inGroup && !(resolution.PublishToAll && !(resolution.IsSpecialTracking && resolution.SpecialTrackingType == "provincial"))) return Results.StatusCode(StatusCodes.Status403Forbidden);
     }
     using var attachmentHashStream = file.OpenReadStream();
     var contentHash = Convert.ToHexString(await SHA256.HashDataAsync(attachmentHashStream, context.RequestAborted));
@@ -2484,7 +2486,7 @@ static class ResolutionStatusUpdater
                     var linkedGroups = item.GroupAssignments.Select(group => group.GroupId).ToHashSet();
                     if (item.GroupId.HasValue) linkedGroups.Add(item.GroupId.Value);
                     recipients.UnionWith(memberships.Where(member => linkedGroups.Contains(member.GroupId)).Select(member => member.NationalId));
-                    if (item.PublishToAll) { recipients.UnionWith(directoryIds); }
+                    if (item.PublishToAll && !(item.IsSpecialTracking && item.SpecialTrackingType == "provincial")) { recipients.UnionWith(directoryIds); }
                     if (recipients.Count > 0)
                     {
                         var done = item.Progress.Where(progress => progress.Status == "completed").Select(progress => progress.NationalId).ToHashSet(StringComparer.Ordinal);
