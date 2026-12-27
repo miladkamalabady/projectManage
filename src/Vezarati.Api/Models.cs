@@ -18,6 +18,7 @@ public sealed class Resolution
     [NotMapped] public string MeetingTitle { get; set; } = "";
     [NotMapped] public DateOnly SessionDate => Meeting?.Date ?? MeetingDate;
     [NotMapped] public bool HasSubmittedReport { get; set; }
+    [NotMapped] public bool IsAssignedToCurrentUser { get; set; }
     public DateOnly MeetingDate { get; set; }
     public string MeetingDateJalali { get; set; } = "";
     public DateOnly? StartDate { get; set; }
