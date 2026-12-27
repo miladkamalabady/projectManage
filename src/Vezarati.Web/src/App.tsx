@@ -1666,7 +1666,7 @@ export default function App() {
       if(resolutionConfidentialFilter==="confidential"&&!item.isConfidential)return false;
       if(resolutionConfidentialFilter==="ordinary"&&item.isConfidential)return false;
       const filterStatus=isAdmin?item.status:personalTaskStatus(item,viewerId);
-      if(resolutionStatusFilter!=="all" && (resolutionStatusFilter==="pending" ? !["before","in_progress"].includes(filterStatus) : filterStatus!==resolutionStatusFilter))return false;
+      if(resolutionStatusFilter!=="all" && ((!isAdmin && item.isSpecialTracking && item.specialTrackingType==="provincial") || (resolutionStatusFilter==="pending" ? !["before","in_progress"].includes(filterStatus) : filterStatus!==resolutionStatusFilter)))return false;
       const meeting=meetings.find(entry=>entry.id===item.meetingId);
       const groupIds=new Set([...(item.groupAssignments||[]).map(entry=>entry.groupId),...(item.groupId?[item.groupId]:[])]);
       const relatedIds=new Set([...(item.assignments||[]).map(entry=>entry.nationalId),...(item.progress||[]).map(entry=>entry.nationalId),...groups.filter(group=>groupIds.has(group.id)).flatMap(group=>group.members.map(member=>member.nationalId))]);
