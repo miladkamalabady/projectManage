@@ -362,7 +362,6 @@ export default function App() {
   const [userResolutionType, setUserResolutionType] = useState("all");
   const [needsWorkIds,setNeedsWorkIds]=useState<number[]|null>(null);
   const [needsWorkError,setNeedsWorkError]=useState("");
-  useEffect(()=>{if(!authUser || isAdmin || tab!=="resolutions" || resolutionReportFilter!=="needs-work")return;const controller=new AbortController();setNeedsWorkIds(null);setNeedsWorkError("");fetchApi("/api/reports/performance/me/needs-work",{signal:controller.signal,cache:"no-store"}).then(async response=>{if(!response.ok)throw Error("دریافت وضعیت ارزیابی انجام نشد.");const ids=await response.json();if(!controller.signal.aborted)setNeedsWorkIds(ids);}).catch(error=>{if(!controller.signal.aborted)setNeedsWorkError(error.message);});return()=>controller.abort();},[authUser?.nationalId,isAdmin,tab,resolutionReportFilter,myPerformanceRevision]);
   const [provincialResolutionQuery, setProvincialResolutionQuery] = useState("");
   const [reportQuery, setReportQuery] = useState("");
   const [peopleReportLoaded, setPeopleReportLoaded] = useState(false);
@@ -381,6 +380,7 @@ export default function App() {
   const [wallReportsRequested, setWallReportsRequested] = useState(false);
   const [performanceFollowupId,setPerformanceFollowupId]=useState<number|null>(()=>performanceFollowupTarget(window.location.pathname,window.location.search));
   const [myPerformanceRevision,setMyPerformanceRevision]=useState(0);
+  useEffect(()=>{if(!authUser || isAdmin || tab!=="resolutions" || resolutionReportFilter!=="needs-work")return;const controller=new AbortController();setNeedsWorkIds(null);setNeedsWorkError("");fetchApi("/api/reports/performance/me/needs-work",{signal:controller.signal,cache:"no-store"}).then(async response=>{if(!response.ok)throw Error("دریافت وضعیت ارزیابی انجام نشد.");const ids=await response.json();if(!controller.signal.aborted)setNeedsWorkIds(ids);}).catch(error=>{if(!controller.signal.aborted)setNeedsWorkError(error.message);});return()=>controller.abort();},[authUser?.nationalId,isAdmin,tab,resolutionReportFilter,myPerformanceRevision]);
   const [specialDetailId, setSpecialDetailId] = useState<number | null>(null);
   const [openResolutionReportsId, setOpenResolutionReportsId] = useState<number | null>(null);
   const [resolutionPageSize, setResolutionPageSize] = useState(10);
