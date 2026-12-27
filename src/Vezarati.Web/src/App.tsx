@@ -2694,7 +2694,7 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
       const legacy = (item.progress ?? []).filter(entry => entry.reportText?.trim() && !reportEntries.some(report=>report.nationalId===entry.nationalId));
       return {
         item, trip:trips.find(trip=>trip.id===item.provincialTripId), pole: item.provincialPoleName || poleByProvince.get(item.province ?? "") || "",
-        people, groupIds: Array.from(groupIds), groupNames: Array.from(groupIds, id=>groupsById.get(id)?.name ?? ""), reportEntries, legacy, reportedPeople,
+        people, assignedIds: Array.from(assigned), groupIds: Array.from(groupIds), groupNames: Array.from(groupIds, id=>groupsById.get(id)?.name ?? ""), reportEntries, legacy, reportedPeople,
       };
     }).sort((a, b) => b.item.meetingDate.localeCompare(a.item.meetingDate) || b.item.id - a.item.id);
   }, [resolutions, submissions, groups, users, poles,trips]);
@@ -2708,8 +2708,8 @@ function ProvincialTripReport({ resolutions, submissions, groups, users, loading
   const filtered = rows.filter(row =>
     (reviewFilter==="all" || (!!reviewData[row.item.id] && [...row.reportEntries.map(report=>`report:${report.id}`),...row.legacy.map(report=>`legacy:${report.nationalId}`)].some(key=>reviewFilter==="unreviewed"?!reviewData[row.item.id].reviews[key]:!!reviewData[row.item.id].reviews[key]))) &&
     (!companionQuery||row.trip?.companions?.some(person=>normalized(person.name+" "+(person.nationalId??"")).includes(normalized(companionQuery))))&&
-    (!province || row.groupNames.some(name=>normalized(name).includes(normalized(province))) || row.people.some(person=>normalized(`${person.province} ${person.liaisonProvince} ${person.title} ${person.unit}`).includes(normalized(province)))) && (!pole || row.pole === pole) &&
-    (!selectedGroup || row.groupIds.includes(selectedGroup.id) || row.people.some(person=>selectedGroup.members.some(member=>member.nationalId===person.id))) &&
+    (!province || row.groupNames.some(name=>normalized(name).includes(normalized(province))) || row.people.some(person=>row.assignedIds.includes(person.id) && normalized(`${person.province} ${person.liaisonProvince} ${person.title} ${person.unit}`).includes(normalized(province)))) && (!pole || row.pole === pole) &&
+    (!selectedGroup || row.groupIds.includes(selectedGroup.id) || row.assignedIds.some(id=>selectedGroup.members.some(member=>member.nationalId===id))) &&
     (!taskTerm || normalized(`${row.item.id} ${row.item.number} ${row.item.text}`).includes(taskTerm) || (searchMatches.term === resolutionQuery.trim() && searchMatches.ids.includes(row.item.id))) &&
     ((presence==="all" && !personTerm) || ((presence==="all" || !row.item.isCommitteeDraft) && row.people.some(person => (!personTerm || normalized(`${person.name} ${person.title} ${person.id}`).includes(personTerm)) && (presence==="all" || (presence==="has" ? row.reportedPeople.has(person.id) : !row.reportedPeople.has(person.id)))))));
   const [page, setPage] = useState(1);
