@@ -681,7 +681,7 @@ app.MapGet("/api/auth/me", async (HttpContext context, AppDb db) =>
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal, new AuthenticationProperties { IsPersistent = true, ExpiresUtc = DateTimeOffset.UtcNow.AddHours(8) });
     }
-    return Results.Ok(new { nationalId = id, displayName = user.DisplayName, role = user.Role, title = string.IsNullOrWhiteSpace(user.Title) ? user.OrgPositionDesc ?? "" : user.Title, organizationUnit = user.OrganizationUnit, province = user.RegionId?.ToString(), ministerLiaisonProvince = user.MinisterLiaisonProvince, mobile = user.Mobile });
+    return Results.Ok(new { nationalId = id, displayName = user.DisplayName, role = user.Role, title = string.IsNullOrWhiteSpace(user.Title) ? user.OrgPositionDesc ?? "" : user.Title, ssoTitle = user.OrgPositionDesc ?? "", organizationUnit = user.OrganizationUnit, province = user.RegionId?.ToString(), ministerLiaisonProvince = user.MinisterLiaisonProvince, mobile = user.Mobile });
 });
 app.MapGet("/api/admin/browser-notifications/recipients", async (HttpContext context, AppDb db) =>
 {
@@ -1874,7 +1874,7 @@ app.MapGet("/api/groups", async (HttpContext context, AppDb db) =>
     var groups = await db.Groups.Include(group => group.Members).OrderBy(group => group.Name).ToListAsync();
     var currentId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
     var isAdmin = AdminAccess.IsAdmin(context.User);
-    var mobiles = await db.Users.AsNoTracking().ToDictionaryAsync(user => user.NationalId, user => user.Mobile);
+    var directoryProfiles = await db.Users.AsNoTracking().Select(user => new { user.NationalId, user.Mobile, user.OrgPositionDesc }).ToDictionaryAsync(user => user.NationalId);
     return Results.Ok(groups
         .Where(group => isAdmin || group.Members.Any(member => member.NationalId == currentId))
         .Select(group => new
@@ -1891,7 +1891,8 @@ app.MapGet("/api/groups", async (HttpContext context, AppDb db) =>
                     member.DisplayName,
                     member.Title,
                     member.OrganizationUnit,
-                    Mobile = mobiles.GetValueOrDefault(member.NationalId, "")
+                    Mobile = directoryProfiles.GetValueOrDefault(member.NationalId)?.Mobile ?? "",
+                    SsoTitle = directoryProfiles.GetValueOrDefault(member.NationalId)?.OrgPositionDesc ?? ""
                 })
                 .ToList()
         }));
@@ -1970,7 +1971,7 @@ app.MapGet("/api/users/search", async (string? q, AppDb db) =>
             (digits.Length >= 2 && person.NationalId.Contains(digits)))
         .OrderBy(person => person.DisplayName)
         .Take(30)
-        .Select(person => new { person.NationalId, person.DisplayName, Title = string.IsNullOrWhiteSpace(person.Title) ? person.OrgPositionDesc ?? "" : person.Title, person.OrganizationUnit })
+        .Select(person => new { person.NationalId, person.DisplayName, Title = string.IsNullOrWhiteSpace(person.Title) ? person.OrgPositionDesc ?? "" : person.Title, SsoTitle = person.OrgPositionDesc ?? "", person.OrganizationUnit })
         .ToList();
     return Results.Ok(people);
 });
@@ -2035,6 +2036,7 @@ app.MapGet("/api/users", async (HttpContext context, AppDb db) =>
             user.NationalId,
             user.DisplayName,
             Title = title,
+            SsoTitle = user.OrgPositionDesc ?? "",
             OrganizationUnit = user.OrganizationUnit,
             Role = user.Role,
             user.MinisterLiaisonProvince,
