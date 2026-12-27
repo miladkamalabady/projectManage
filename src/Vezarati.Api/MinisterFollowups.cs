@@ -89,7 +89,7 @@ static class MinisterFollowups
         return await DashboardTasks.ReadPersonReports(db, id, people, ct);
     }
 
-    public static async Task<IResult> Report(HttpContext context, AppDb db, string? q, string? status, string? from, string? to, bool print = false, int page = 1, string? category = null, string? priority = null, string? information = null, string? presence = null, string? format = null, bool allPages = false, string? person = null, string? unit = null, string? province = null, int? groupId = null)
+    public static async Task<IResult> Report(HttpContext context, AppDb db, string? q, string? status, string? from, string? to, bool print = false, int page = 1, string? category = null, string? priority = null, string? information = null, string? presence = null, string? format = null, bool allPages = false, string? person = null, string? unit = null, string? province = null, string? groupId = null)
     {
         if (!AdminAccess.IsAdmin(context.User)) return Results.Forbid();
         context.Response.Headers.CacheControl="no-store";
@@ -119,9 +119,9 @@ static class MinisterFollowups
                 item.Assignments.Any(assignment => unitPeople.Contains(assignment.NationalId)) ||
                 db.GroupMembers.Any(member => unitPeople.Contains(member.NationalId) && (item.GroupId == member.GroupId || item.GroupAssignments.Any(group => group.GroupId == member.GroupId))));
         }
-        if (groupId.HasValue)
+        if (!string.IsNullOrWhiteSpace(groupId))
         {
-            var selectedGroup = groupId.Value;
+            if (!int.TryParse(groupId, out var selectedGroup) || selectedGroup <= 0) return Results.BadRequest(new { error = "شناسه گروه معتبر نیست." });
             var members = db.GroupMembers.AsNoTracking().Where(member => member.GroupId == selectedGroup).Select(member => member.NationalId);
             query = query.Where(item => item.GroupId == selectedGroup || item.GroupAssignments.Any(group => group.GroupId == selectedGroup) ||
                 item.Assignments.Any(assignment => members.Contains(assignment.NationalId)));
