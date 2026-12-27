@@ -89,7 +89,7 @@ static class MinisterFollowups
         return await DashboardTasks.ReadPersonReports(db, id, people, ct);
     }
 
-    public static async Task<IResult> Report(HttpContext context, AppDb db, string? q, string? status, string? from, string? to, bool print = false, int page = 1, string? category = null, string? priority = null, string? information = null, string? presence = null, string? format = null, bool allPages = false, string? person = null, string? unit = null, string? province = null)
+    public static async Task<IResult> Report(HttpContext context, AppDb db, string? q, string? status, string? from, string? to, bool print = false, int page = 1, string? category = null, string? priority = null, string? information = null, string? presence = null, string? format = null, bool allPages = false, string? person = null, string? unit = null, string? province = null, int? groupId = null)
     {
         if (!AdminAccess.IsAdmin(context.User)) return Results.Forbid();
         context.Response.Headers.CacheControl="no-store";
@@ -119,13 +119,23 @@ static class MinisterFollowups
                 item.Assignments.Any(assignment => unitPeople.Contains(assignment.NationalId)) ||
                 db.GroupMembers.Any(member => unitPeople.Contains(member.NationalId) && (item.GroupId == member.GroupId || item.GroupAssignments.Any(group => group.GroupId == member.GroupId))));
         }
+        if (groupId.HasValue)
+        {
+            var selectedGroup = groupId.Value;
+            var members = db.GroupMembers.AsNoTracking().Where(member => member.GroupId == selectedGroup).Select(member => member.NationalId);
+            query = query.Where(item => item.GroupId == selectedGroup || item.GroupAssignments.Any(group => group.GroupId == selectedGroup) ||
+                item.Assignments.Any(assignment => members.Contains(assignment.NationalId)));
+        }
         if (!string.IsNullOrWhiteSpace(province))
         {
             province = province.Trim();
-            var provincePeople = db.Users.AsNoTracking().Where(user => user.MinisterLiaisonProvince == province || user.OrganizationUnit.Contains(province)).Select(user => user.NationalId);
-            query = query.Where(item => (item.Group != null && item.Group.Name.Contains(province)) || item.GroupAssignments.Any(group => group.Group != null && group.Group.Name.Contains(province)) ||
-                item.Assignments.Any(assignment => provincePeople.Contains(assignment.NationalId)) ||
-                db.GroupMembers.Any(member => provincePeople.Contains(member.NationalId) && (item.GroupId == member.GroupId || item.GroupAssignments.Any(group => group.GroupId == member.GroupId))));
+            var provincePeople = MinisterLiaisonAccess.People(db, province);
+            var provinceGroups = MinisterLiaisonAccess.NamedGroups(db, province);
+            query = query.Where(item => item.Assignments.Any(assignment => provincePeople.Contains(assignment.NationalId)) ||
+                (item.GroupId.HasValue && provinceGroups.Contains(item.GroupId.Value)) ||
+                item.GroupAssignments.Any(group => provinceGroups.Contains(group.GroupId)) ||
+                db.GroupMembers.Any(member => provincePeople.Contains(member.NationalId) &&
+                    (item.GroupId == member.GroupId || item.GroupAssignments.Any(group => group.GroupId == member.GroupId))));
         }
         if (fromDate.HasValue) query = query.Where(item => item.MeetingDate >= fromDate.Value);
         if (toDate.HasValue) query = query.Where(item => item.MeetingDate <= toDate.Value);
