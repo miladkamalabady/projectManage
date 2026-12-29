@@ -681,7 +681,9 @@ app.MapGet("/api/auth/me", async (HttpContext context, AppDb db) =>
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal, new AuthenticationProperties { IsPersistent = true, ExpiresUtc = DateTimeOffset.UtcNow.AddHours(8) });
     }
-    return Results.Ok(new { nationalId = id, displayName = user.DisplayName, role = user.Role, title = string.IsNullOrWhiteSpace(user.Title) ? user.OrgPositionDesc ?? "" : user.Title, ssoTitle = user.OrgPositionDesc ?? "", organizationUnit = user.OrganizationUnit, province = user.RegionId?.ToString(), ministerLiaisonProvince = user.MinisterLiaisonProvince, mobile = user.Mobile });
+    var extraMobiles = await db.Settings.AsNoTracking().Where(setting => setting.Key == "bale-extra-mobiles:" + id).Select(setting => setting.Value).FirstOrDefaultAsync(context.RequestAborted);
+    var mobiles = new[] { user.Mobile }.Concat((extraMobiles ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)).Where(number => !string.IsNullOrWhiteSpace(number)).Distinct().ToArray();
+    return Results.Ok(new { mobiles, nationalId = id, displayName = user.DisplayName, role = user.Role, title = string.IsNullOrWhiteSpace(user.Title) ? user.OrgPositionDesc ?? "" : user.Title, ssoTitle = user.OrgPositionDesc ?? "", organizationUnit = user.OrganizationUnit, province = user.RegionId?.ToString(), ministerLiaisonProvince = user.MinisterLiaisonProvince, mobile = user.Mobile });
 });
 app.MapGet("/api/admin/browser-notifications/recipients", async (HttpContext context, AppDb db) =>
 {
@@ -2068,10 +2070,20 @@ app.MapPatch("/api/users/{nationalId}/mobile", async (string nationalId, UpdateM
         return Results.Forbid();
     var person = await db.Users.FirstOrDefaultAsync(user => user.NationalId == normalizedId);
     if (person is null) return Results.NotFound(new { error = "کاربر در فهرست اشخاص پیدا نشد." });
-    var mobile = NormalizeDigits(request.Mobile ?? "").Trim();
-    var digits = new string(mobile.Where(char.IsDigit).ToArray());
-    if (digits.Length > 0 && (digits.Length < 10 || digits.Length > 15))
-        return Results.BadRequest(new { error = "شماره موبایل باید بین ۱۰ تا ۱۵ رقم باشد." });
+    var inputs = request.Mobiles ?? new List<string> { request.Mobile ?? "" };
+    if (inputs.Count > 3) return Results.BadRequest(new { error = "حداکثر سه شماره موبایل وارد کنید." });
+    var numbers = inputs.Select(value => new string(NormalizeDigits(value ?? "").Where(char.IsDigit).ToArray())).Where(value => value.Length > 0).Distinct().ToList();
+    if (numbers.Any(value => value.Length < 10 || value.Length > 15))
+        return Results.BadRequest(new { error = "هر شماره موبایل باید بین ۱۰ تا ۱۵ رقم باشد." });
+    var digits = numbers.FirstOrDefault() ?? "";
+    if (request.Mobiles is not null)
+    {
+        var key = "bale-extra-mobiles:" + normalizedId;
+        var setting = await db.Settings.FirstOrDefaultAsync(item => item.Key == key);
+        var extra = string.Join(",", numbers.Skip(1));
+        if (setting is null && extra.Length > 0) db.Settings.Add(new AppSetting { Key = key, Value = extra });
+        else if (setting is not null) setting.Value = extra;
+    }
     var account = await db.Users.FirstOrDefaultAsync(user => user.NationalId == normalizedId);
     if (account is null)
     {
@@ -2085,7 +2097,7 @@ app.MapPatch("/api/users/{nationalId}/mobile", async (string nationalId, UpdateM
         .ToListAsync();
     foreach (var queuedMessage in unsentMessages) queuedMessage.Mobile = digits;
     await db.SaveChangesAsync();
-    return Results.Ok(new { person.NationalId, person.DisplayName, Mobile = account.Mobile });
+    return Results.Ok(new { person.NationalId, person.DisplayName, Mobile = account.Mobile, Mobiles = numbers });
 });
 app.MapPatch("/api/users/{nationalId}/role", async (string nationalId, SetUserRoleRequest request, HttpContext context, AppDb db) =>
 {
