@@ -353,6 +353,7 @@ public sealed class SetUserRoleRequest
 public sealed class UpdateMobileRequest
 {
     public string Mobile { get; set; } = "";
+    public List<string>? Mobiles { get; set; }
 }
 
 public sealed class UpdateUserProfileRequest
@@ -1369,31 +1370,41 @@ public sealed class BaleMessageQueueService(IServiceScopeFactory scopeFactory, I
                 }
                 await db.SaveChangesAsync(stoppingToken);
 
-                // Always resolve the current directory mobile immediately before delivery.
+                // Track successful deliveries separately so retries target only numbers that failed.
                 var recipientIds = batch.Select(message => message.NationalId).Distinct().ToList();
                 var currentMobiles = await db.Users.AsNoTracking()
                     .Where(user => recipientIds.Contains(user.NationalId))
                     .ToDictionaryAsync(user => user.NationalId, user => user.Mobile, stoppingToken);
+                var mobileKeys = recipientIds.Select(id => "bale-extra-mobiles:" + id).ToArray();
+                var extraMobiles = await db.Settings.AsNoTracking().Where(item => mobileKeys.Contains(item.Key))
+                    .ToDictionaryAsync(item => item.Key, item => item.Value, stoppingToken);
                 foreach (var message in batch)
                 {
-                    var currentMobile = currentMobiles.GetValueOrDefault(message.NationalId, "");
-                    if (!string.IsNullOrWhiteSpace(currentMobile))
-                        message.Mobile = currentMobile;
-                    else
+                    var numbers = new[] { currentMobiles.GetValueOrDefault(message.NationalId, "") }
+                        .Concat(extraMobiles.GetValueOrDefault("bale-extra-mobiles:" + message.NationalId, "").Split(',', StringSplitOptions.RemoveEmptyEntries))
+                        .Where(number => !string.IsNullOrWhiteSpace(number)).Distinct().ToArray();
+                    if (numbers.Length == 0)
                     {
                         message.Status = "failed";
-                        message.LastError = "شماره موبایل گیرنده در فهرست کاربران ثبت نشده است.";
+                        message.LastError = "کاربر شماره موبایل ثبت‌شده ندارد.";
+                        continue;
                     }
-                }
-                await db.SaveChangesAsync(stoppingToken);
-                var deliverableBatch = batch.Where(message => message.Status == "processing").ToList();
-                var deliveries = await Task.WhenAll(deliverableBatch.Select(async message =>
-                    (Message: message, Result: await sender.SendWithResultAsync(message.Mobile, message.Text, stoppingToken))));
-
-                foreach (var (message, result) in deliveries)
-                {
+                    message.Mobile = numbers[0];
+                    var errors = new List<string>();
+                    foreach (var number in numbers)
+                    {
+                        var key = "bale-delivered:" + message.Id + ":" + number;
+                        if (await db.Settings.AnyAsync(setting => setting.Key == key, stoppingToken)) continue;
+                        var result = await sender.SendWithResultAsync(number, message.Text, stoppingToken);
+                        if (result.Sent)
+                        {
+                            db.Settings.Add(new AppSetting { Key = key, Value = "1" });
+                            await db.SaveChangesAsync(stoppingToken);
+                        }
+                        else errors.Add(result.Reason);
+                    }
                     message.Attempts++;
-                    if (result.Sent)
+                    if (errors.Count == 0)
                     {
                         message.Status = "sent";
                         message.SentAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -1401,13 +1412,9 @@ public sealed class BaleMessageQueueService(IServiceScopeFactory scopeFactory, I
                     }
                     else
                     {
-                        message.LastError = result.Reason.Length <= 500 ? result.Reason : result.Reason[..500];
-                        if (message.Attempts >= 8)
-                        {
-                            message.Status = "failed";
-                            logger.LogError("Bale message {QueueId} to {NationalId} failed after {Attempts} attempts: {Reason}",
-                                message.Id, message.NationalId, message.Attempts, message.LastError);
-                        }
+                        var combined = string.Join(" | ", errors);
+                        message.LastError = combined.Length <= 500 ? combined : combined[..500];
+                        if (message.Attempts >= 8) message.Status = "failed";
                         else
                         {
                             message.Status = "pending";
@@ -1415,6 +1422,7 @@ public sealed class BaleMessageQueueService(IServiceScopeFactory scopeFactory, I
                             message.NextAttemptAtUnixMs = DateTimeOffset.UtcNow.AddSeconds(retrySeconds).ToUnixTimeMilliseconds();
                         }
                     }
+                    await db.SaveChangesAsync(stoppingToken);
                 }
                 await db.SaveChangesAsync(stoppingToken);
                 db.ChangeTracker.Clear();
