@@ -255,6 +255,7 @@ static class PerformanceReport
         app.MapGet("/api/reports/performance/me",Self);
         app.MapGet("/api/reports/performance/me/needs-work",SelfNeedsWork);
         app.MapGet("/api/reports/performance/me/quality",SelfQuality);
+        app.MapGet("/api/reports/performance/me/report-status",SelfReportStatuses);
         app.MapGet("/api/reports/performance/trend",PerformanceTrend.Read);
         app.MapGet("/api/reports/performance/export",Export);
         app.MapGet("/api/reports/performance/resolution-reviews", ResolutionReviews);
@@ -335,30 +336,65 @@ static class PerformanceReport
         }
         return Results.Ok(new{from=start?.ToString("yyyy-MM-dd")??"",to=end?.ToString("yyyy-MM-dd")??"",cohort,metrics=selectedMetrics,policy,meetingFrom=meetingStart,meetingTo=meetingEnd,summary,total=cards.Count,matchingPopulation=status is null or "" or "all"?(int?)candidates.Count:null,page,pageSize=50,topFive=TopLeaders(cards).Select(card=>new{card.NationalId,card.DisplayName,card.LastName,card.Title,card.Unit,card.Score,card.Rank}),items=export=="json"?cards:cards.Skip((page-1)*50).Take(50)});
     }
-    public static async Task<IResult> SelfQuality(HttpContext context, AppDb db)
+    public sealed record SelfReportState(string State,string Comment);
+    static async Task<Dictionary<int,SelfReportState>> LatestSelfReports(HttpContext context,AppDb db,string person)
     {
-        if (context.User.Identity?.IsAuthenticated != true) return Results.Unauthorized();
-        var id = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (string.IsNullOrWhiteSpace(id)) return Results.Unauthorized();
-        var data = await ReadRange(db, context.User, null, null, "all", context.RequestAborted, id);
-        var latest = Obligations(data, id).Where(row => row.Latest is not null)
-            .GroupBy(row => row.Work.Id)
-            .Select(group => group.OrderByDescending(row => row.Latest!.SubmittedAt).First())
-            .Where(row => row.Review?.Grade == "needs-work")
-            .ToDictionary(row => row.Work.Id, row => row.Review!.Comment);
-        context.Response.Headers.CacheControl = "no-store";
-        return Results.Ok(latest);
+        var ct=context.RequestAborted;
+        var allowed=AdminAccess.Filter(db.Resolutions.AsNoTracking(),context.User,db).Select(work=>work.Id);
+        var reports=await db.ResolutionReports.AsNoTracking().Where(report=>report.NationalId==person&&allowed.Contains(report.ResolutionId))
+            .OrderByDescending(report=>report.SubmittedAt).ThenByDescending(report=>report.Id)
+            .Select(report=>new{report.Id,report.ResolutionId,report.ApprovalStatus,report.AdminFeedback}).ToListAsync(ct);
+        var latest=reports.GroupBy(report=>report.ResolutionId).Select(group=>group.First()).ToList();
+        var legacy=await db.Progress.AsNoTracking().Where(row=>row.NationalId==person&&row.ReportText!=""&&allowed.Contains(row.ResolutionId))
+            .Select(row=>new{row.ResolutionId,row.UpdatedAt,row.ApprovalStatus,row.AdminFeedback}).ToListAsync(ct);
+        var keys=latest.Select(row=>Prefix+"report:"+row.Id)
+            .Concat(legacy.Where(row=>latest.All(report=>report.ResolutionId!=row.ResolutionId))
+                .Select(row=>Prefix+"legacy:"+row.ResolutionId+":"+person+":"+row.UpdatedAt.UtcTicks)).ToList();
+        var settings=await db.Settings.AsNoTracking().Where(setting=>keys.Contains(setting.Key)).ToDictionaryAsync(setting=>setting.Key,setting=>setting.Value,ct);
+        SelfReportState Describe(string key,string? approval,string? feedback)
+        {
+            settings.TryGetValue(key,out var stored);
+            var evaluation=ActionEvaluation(stored);
+            Quality? quality=null;
+            if(!string.IsNullOrWhiteSpace(stored))try{quality=JsonSerializer.Deserialize<Quality>(stored);}catch(JsonException){}
+            var needsWork=evaluation=="needs-work"||approval=="rejected";
+            return new(needsWork?"needs-work":evaluation=="pending"||approval=="pending"?"pending":"submitted",
+                needsWork ? quality?.Comment ?? feedback ?? "" : "");
+        }
+        var result=latest.ToDictionary(row=>row.ResolutionId,row=>Describe(Prefix+"report:"+row.Id,row.ApprovalStatus,row.AdminFeedback));
+        foreach(var row in legacy)
+            if(!result.ContainsKey(row.ResolutionId))
+                result[row.ResolutionId]=Describe(Prefix+"legacy:"+row.ResolutionId+":"+person+":"+row.UpdatedAt.UtcTicks,row.ApprovalStatus,row.AdminFeedback);
+        return result;
     }
 
-    public static async Task<IResult> SelfNeedsWork(HttpContext context, AppDb db)
+    public static async Task<IResult> SelfReportStatuses(HttpContext context,AppDb db)
     {
-        if (context.User.Identity?.IsAuthenticated != true) return Results.Unauthorized();
-        var id = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (string.IsNullOrWhiteSpace(id)) return Results.Unauthorized();
-        var data = await ReadRange(db, context.User, null, null, "all", context.RequestAborted, id);
-        var ids = Obligations(data, id).Where(row => row.Review?.Grade == "needs-work").Select(row => row.Work.Id).Distinct().ToArray();
-        context.Response.Headers.CacheControl = "no-store";
-        return Results.Ok(ids);
+        if(context.User.Identity?.IsAuthenticated!=true)return Results.Unauthorized();
+        var person=context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if(string.IsNullOrWhiteSpace(person))return Results.Unauthorized();
+        context.Response.Headers.CacheControl="no-store";
+        return Results.Ok(await LatestSelfReports(context,db,person));
+    }
+
+    public static async Task<IResult> SelfQuality(HttpContext context,AppDb db)
+    {
+        if(context.User.Identity?.IsAuthenticated!=true)return Results.Unauthorized();
+        var person=context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if(string.IsNullOrWhiteSpace(person))return Results.Unauthorized();
+        var states=await LatestSelfReports(context,db,person);
+        context.Response.Headers.CacheControl="no-store";
+        return Results.Ok(states.Where(pair=>pair.Value.State=="needs-work").ToDictionary(pair=>pair.Key,pair=>pair.Value.Comment));
+    }
+
+    public static async Task<IResult> SelfNeedsWork(HttpContext context,AppDb db)
+    {
+        if(context.User.Identity?.IsAuthenticated!=true)return Results.Unauthorized();
+        var person=context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if(string.IsNullOrWhiteSpace(person))return Results.Unauthorized();
+        var states=await LatestSelfReports(context,db,person);
+        context.Response.Headers.CacheControl="no-store";
+        return Results.Ok(states.Where(pair=>pair.Value.State=="needs-work").Select(pair=>pair.Key).ToArray());
     }
 
     public static async Task<IResult> Evidence(HttpContext context,AppDb db,int resolutionId,string nationalId,int? reportId)
@@ -490,15 +526,42 @@ static class PerformanceReport
         var setting=await db.Settings.FirstOrDefaultAsync(setting=>setting.Key==key,ct);if(setting is null)db.Settings.Add(new AppSetting{Key=key,Value=JsonSerializer.Serialize(quality)});else setting.Value=JsonSerializer.Serialize(quality);
         if(request.ReportId.HasValue)
         {
-            var evaluated = await db.ResolutionReports.FirstOrDefaultAsync(report => report.Id == request.ReportId.Value && report.ResolutionId == request.ResolutionId && report.NationalId == request.NationalId, ct);
-            if(evaluated is not null && evaluated.ApprovalStatus == "pending")
+            var evaluated=await db.ResolutionReports.FirstOrDefaultAsync(report=>report.Id==request.ReportId.Value&&report.ResolutionId==request.ResolutionId&&report.NationalId==request.NationalId,ct);
+            if(evaluated is not null)
             {
-                evaluated.ApprovalStatus = request.Grade == "acceptable" ? "approved" : "rejected";
-                var newest = await db.ResolutionReports.AsNoTracking().Where(report => report.ResolutionId == request.ResolutionId && report.NationalId == request.NationalId).OrderByDescending(report => report.SubmittedAt).ThenByDescending(report => report.Id).Select(report => report.Id).FirstOrDefaultAsync(ct);
-                if(newest == evaluated.Id)
+                evaluated.ApprovalStatus=request.Grade=="acceptable"?"approved":"rejected";
+                evaluated.AdminFeedback=request.Grade=="needs-work"?request.Comment?.Trim()??"":"";
+                var newest=await db.ResolutionReports.AsNoTracking().Where(report=>report.ResolutionId==request.ResolutionId&&report.NationalId==request.NationalId)
+                    .OrderByDescending(report=>report.SubmittedAt).ThenByDescending(report=>report.Id).Select(report=>report.Id).FirstOrDefaultAsync(ct);
+                if(newest==evaluated.Id)
                 {
-                    var progress = await db.Progress.FirstOrDefaultAsync(row => row.ResolutionId == request.ResolutionId && row.NationalId == request.NationalId, ct);
-                    if(progress is not null) { progress.ApprovalStatus = evaluated.ApprovalStatus; progress.AdminFeedback = request.Grade == "needs-work" ? request.Comment?.Trim() ?? "" : ""; if(request.Grade == "needs-work") progress.Status = "in_progress"; else if(evaluated.ReportType == "completion") progress.Status = "completed"; }
+                    var progress=await db.Progress.FirstOrDefaultAsync(row=>row.ResolutionId==request.ResolutionId&&row.NationalId==request.NationalId,ct);
+                    if(progress is null&&request.Grade=="needs-work")
+                    {
+                        progress=new ResolutionProgress{ResolutionId=request.ResolutionId,NationalId=request.NationalId};
+                        db.Progress.Add(progress);
+                    }
+                    if(progress is not null)
+                    {
+                        progress.ApprovalStatus=evaluated.ApprovalStatus;
+                        progress.AdminFeedback=evaluated.AdminFeedback;
+                        if(request.Grade=="needs-work")progress.Status="in_progress";
+                        else if(evaluated.ReportType=="completion")progress.Status="completed";
+                    }
+                }
+            }
+        }
+        else
+        {
+            var hasCurrentReport=await db.ResolutionReports.AnyAsync(report=>report.ResolutionId==request.ResolutionId&&report.NationalId==request.NationalId,ct);
+            if(!hasCurrentReport)
+            {
+                var progress=await db.Progress.FirstOrDefaultAsync(row=>row.ResolutionId==request.ResolutionId&&row.NationalId==request.NationalId,ct);
+                if(progress is not null)
+                {
+                    progress.ApprovalStatus=request.Grade=="acceptable"?"approved":"rejected";
+                    progress.AdminFeedback=request.Grade=="needs-work"?request.Comment?.Trim()??"":"";
+                    progress.Status=request.Grade=="acceptable"?"completed":"in_progress";
                 }
             }
         }
