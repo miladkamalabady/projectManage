@@ -303,6 +303,28 @@ static class PerformanceReport
                 return Results.Ok(new{from=start?.ToString("yyyy-MM-dd")??"",to=end?.ToString("yyyy-MM-dd")??"",cohort,metrics=selectedMetrics,policy,meetingFrom=meetingStart,meetingTo=meetingEnd,card=cards.FirstOrDefault(card=>card.NationalId==person)??Evaluate(data,user,selectedMetrics,policy),total=omitted.Count,page,excludedOnly=true,
                     items=Array.Empty<object>(),delegated=Array.Empty<object>(),excludedItems=selectedExcluded.Select(row=>new{resolutionId=row.Work.Id,row.Work.Number,text=excludedTitles.GetValueOrDefault(row.Work.Id,""),meetingDate=row.Work.SessionDate??row.Work.MeetingDate,meetingTitle=row.Work.MeetingTitle,row.Work.DueDate,row.Reason,hasReport=data.ByPair[(row.Work.Id,person)].Any()})});
             }
+            if(self)
+            {
+                var allRows=Obligations(data,person);
+                var through=data.To<ProvincialTrips.CurrentDate?data.To:ProvincialTrips.CurrentDate;
+                var groups=allRows.GroupBy(row=>row.Work.Id).Select(group=>{
+                    var work=group.First().Work;
+                    var reports=group.Where(row=>row.Latest is not null).OrderByDescending(row=>row.Latest!.SubmittedAt).ToList();
+                    var submittedKeys=reports.Where(row=>row.Latest!.Type=="periodic").Select(row=>PeriodicReportPolicy.BaseKey(row.Latest!.PeriodKey)).ToHashSet();
+                    var missing=work.Periodic?Periods(work,data.From,through,null).Where(period=>!submittedKeys.Contains(period.Key)).ToList():new List<(string Key,DateOnly Due)>();
+                    return new { Work=work, Rows=group.ToList(), Reports=reports, Missing=missing };
+                }).Where(group=>(!pendingOnly||(group.Reports.Count==0||group.Missing.Count>0))&&(!needsWorkOnly||group.Rows.Any(row=>row.Review?.Grade=="needs-work")))
+                  .OrderByDescending(group=>group.Missing.Count).ThenBy(group=>group.Work.DueDate).ThenBy(group=>group.Work.Id).ToList();
+                var selectedGroups=groups.Skip((page-1)*50).Take(50).ToList();
+                var ids=selectedGroups.Select(group=>group.Work.Id).ToList();
+                var names=await db.Resolutions.AsNoTracking().Where(work=>ids.Contains(work.Id)).ToDictionaryAsync(work=>work.Id,work=>work.Text,ct);
+                var reportIds=selectedGroups.SelectMany(group=>group.Reports).Where(row=>row.Latest!.Id.HasValue).Select(row=>row.Latest!.Id!.Value).ToList();
+                var texts=await db.ResolutionReports.AsNoTracking().Where(report=>reportIds.Contains(report.Id)).ToDictionaryAsync(report=>report.Id,report=>report.Text,ct);
+                return Results.Ok(new{from=start?.ToString("yyyy-MM-dd")??"",to=end?.ToString("yyyy-MM-dd")??"",cohort,metrics=selectedMetrics,policy,meetingFrom=meetingStart,meetingTo=meetingEnd,card=cards.FirstOrDefault(card=>card.NationalId==person)??Evaluate(data,user,selectedMetrics,policy),total=groups.Count,page,pendingOnly,
+                    items=selectedGroups.Select(group=>new{resolutionId=group.Work.Id,group.Work.Number,meetingDate=group.Work.SessionDate??group.Work.MeetingDate,meetingTitle=group.Work.MeetingTitle,text=names.GetValueOrDefault(group.Work.Id,""),group.Work.DueDate,periodic=group.Work.Periodic,
+                        hasReport=group.Reports.Count>0,missingPeriods=group.Missing.Select(period=>new{period.Key,dueDate=period.Due}),
+                        reports=group.Reports.Select(row=>new{periodKey=row.Latest!.PeriodKey,reportType=row.Latest.Type,submittedAt=row.Latest.SubmittedAt,text=row.Latest.Id.HasValue?texts.GetValueOrDefault(row.Latest.Id.Value,""):"",quality=row.Review,approvalStatus=row.Latest.ApprovalStatus})})});
+            }
             var rows=Obligations(data,person).Where(row=>(!pendingOnly||row.Latest is null)&&(!needsWorkOnly||row.Review?.Grade=="needs-work")).OrderByDescending(row=>row.Latest is not null&&row.Review is null).ThenByDescending(row=>row.DelayDays).ThenBy(row=>row.DueDate).ToList();
             var selected=rows.Skip((page-1)*50).Take(50).ToList();var workIds=selected.Select(row=>row.Work.Id).ToList();
             var titles=await db.Resolutions.AsNoTracking().Where(work=>workIds.Contains(work.Id)).ToDictionaryAsync(work=>work.Id,work=>work.Text,ct);
