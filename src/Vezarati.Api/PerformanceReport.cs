@@ -78,12 +78,25 @@ static class PerformanceReport
     }
 
     public static Quality DefaultQuality(DateTimeOffset submittedAt) => new("acceptable","ارزیابی پیش‌فرض هنگام ثبت گزارش","","پیش‌فرض سامانه",submittedAt);
-    public static void RegisterInitialQuality(AppDb db, ResolutionReport report)
+    public static void RegisterInitialQuality(AppDb db, ResolutionReport report, bool pendingReview = false)
     {
         if(report.Id<=0)throw new InvalidOperationException("Save the report before registering its initial quality.");
-        var quality=DefaultQuality(report.SubmittedAt);
+        var quality=pendingReview ? new Quality("pending", "", "", "", report.SubmittedAt) : DefaultQuality(report.SubmittedAt);
         db.Settings.Add(new AppSetting{Key=Prefix+"report:"+report.Id,Value=JsonSerializer.Serialize(quality)});
     }
+    public static async Task<bool> RequiresReevaluation(AppDb db, int resolutionId, string nationalId, CancellationToken ct)
+    {
+        if (await db.Progress.AsNoTracking().AnyAsync(row => row.ResolutionId == resolutionId && row.NationalId == nationalId && row.ApprovalStatus == "rejected", ct)) return true;
+        var last = await db.ResolutionReports.AsNoTracking().Where(row => row.ResolutionId == resolutionId && row.NationalId == nationalId)
+            .OrderByDescending(row => row.SubmittedAt).ThenByDescending(row => row.Id).Select(row => new { row.Id, row.ApprovalStatus }).FirstOrDefaultAsync(ct);
+        if (last is null) return false;
+        if (last.ApprovalStatus == "rejected") return true;
+        var stored = await db.Settings.AsNoTracking().Where(row => row.Key == Prefix + "report:" + last.Id).Select(row => row.Value).FirstOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(stored)) return false;
+        try { return JsonSerializer.Deserialize<Quality>(stored)?.Grade == "needs-work"; }
+        catch (JsonException) { return false; }
+    }
+
     public static int QualityScore(string grade) => grade switch { "complete"=>100,"acceptable"=>70,"needs-work"=>30,_=>0 };
 
     // Resolve open bounds from the visible data, never from an arbitrary recent window.
@@ -125,7 +138,7 @@ static class PerformanceReport
         var result=new List<Obligation>();
         foreach(var work in data.ByPerson[nationalId])
         {
-            var submissions=data.ByPair[(work.Id,nationalId)].Where(report=>work.Periodic||report.ApprovalStatus!="rejected").ToList();
+            var submissions=data.ByPair[(work.Id,nationalId)].Where(report=>work.Periodic||report.ApprovalStatus!="rejected"||data.Reviews.GetValueOrDefault(report.Key)?.Grade=="needs-work").ToList();
             var firstPeriod=Periods(work,data.From,data.To,null).Take(1).ToList();
             var periods=new List<(string Key,DateOnly Due)>();
             if(work.Periodic)
@@ -177,7 +190,7 @@ static class PerformanceReport
         var assessedIds=rows.Select(row=>row.Work.Id).ToHashSet();
         var remainingIds=rows.Where(row=>row.Latest is null).Select(row=>row.Work.Id).ToHashSet();
         var excluded=Excluded(data,person.NationalId,rows);
-        var reviewed=valid.Where(row=>row.Review is not null).ToList();var pending=valid.Count-reviewed.Count;
+        var reviewed=valid.Where(row=>row.Review is not null && row.Review.Grade != "pending").ToList();var pending=valid.Count-reviewed.Count;
         double coverage=rows.Count==0?0:valid.Count*100d/rows.Count;
         var timed=rows.Where(row=>row.DueDate.HasValue&&(row.DueDate<=data.DelayThrough||row.First is not null)).ToList();
         var onTime=timed.Count(row=>row.First is not null&&Day(row.First.SubmittedAt)<=row.DueDate);double timely=timed.Count==0?0:onTime*100d/timed.Count;
@@ -230,7 +243,7 @@ static class PerformanceReport
         var data=new Snapshot(people,works,recipients,saved,[],from,to,members.GroupBy(member=>member.GroupId).ToDictionary(group=>group.Key,group=>group.Select(member=>member.NationalId).ToList()),groups);
         var reviewKeys=saved.Select(report=>report.Key).Distinct().ToList();
         foreach(var setting in await db.Settings.AsNoTracking().Where(setting=>reviewKeys.Contains(setting.Key)).ToListAsync(ct))
-            try{var review=JsonSerializer.Deserialize<Quality>(setting.Value);if(review is not null&&(review.Grade is "complete" or "acceptable" or "needs-work")&&review.ReviewedAt!=default)data.Reviews[setting.Key]=review;}catch(JsonException){}
+            try{var review=JsonSerializer.Deserialize<Quality>(setting.Value);if(review is not null&&(review.Grade is "complete" or "acceptable" or "needs-work" or "pending")&&review.ReviewedAt!=default)data.Reviews[setting.Key]=review;}catch(JsonException){}
         foreach(var report in saved) data.Reviews.TryAdd(report.Key,DefaultQuality(report.SubmittedAt));
         return data;
     }
@@ -417,7 +430,7 @@ static class PerformanceReport
     public static async Task<IResult> Review(HttpContext context,AppDb db,ReviewRequest request)
     {
         if(!AdminAccess.IsAdmin(context.User))return Results.Forbid();
-        if(request.Grade is not("complete" or "acceptable" or "needs-work")||request.Comment?.Length>2000||request.Grade=="needs-work"&&string.IsNullOrWhiteSpace(request.Comment))return Results.BadRequest(new{error="برای ارزیابی نیازمند اصلاح، توضیح وارد کنید."});
+        if(request.Grade is not("acceptable" or "needs-work")||request.Comment?.Length>2000||request.Grade=="needs-work"&&string.IsNullOrWhiteSpace(request.Comment))return Results.BadRequest(new{error="برای ارزیابی نیازمند اصلاح، توضیح وارد کنید."});
         var ct=context.RequestAborted;
         if(!await AdminAccess.Filter(db.Resolutions,context.User,db).AnyAsync(work=>work.Id==request.ResolutionId&&!work.IsForInformation&&!work.IsCommitteeDraft&&work.Status!="cancelled",ct))return Results.NotFound();
         if(request.NationalId==context.User.FindFirstValue(ClaimTypes.NameIdentifier))return Results.BadRequest(new{error="ارزیابی کیفیت گزارش خودتان توسط ارزیاب دیگری انجام شود."});
@@ -436,6 +449,20 @@ static class PerformanceReport
         }
         var quality=new Quality(request.Grade,request.Comment?.Trim()??"",context.User.FindFirstValue(ClaimTypes.NameIdentifier)??"",context.User.Identity?.Name??"ادمین",DateTimeOffset.UtcNow);
         var setting=await db.Settings.FirstOrDefaultAsync(setting=>setting.Key==key,ct);if(setting is null)db.Settings.Add(new AppSetting{Key=key,Value=JsonSerializer.Serialize(quality)});else setting.Value=JsonSerializer.Serialize(quality);
+        if(request.ReportId.HasValue)
+        {
+            var evaluated = await db.ResolutionReports.FirstOrDefaultAsync(report => report.Id == request.ReportId.Value && report.ResolutionId == request.ResolutionId && report.NationalId == request.NationalId, ct);
+            if(evaluated is not null && evaluated.ApprovalStatus == "pending")
+            {
+                evaluated.ApprovalStatus = request.Grade == "acceptable" ? "approved" : "rejected";
+                var newest = await db.ResolutionReports.AsNoTracking().Where(report => report.ResolutionId == request.ResolutionId && report.NationalId == request.NationalId).OrderByDescending(report => report.SubmittedAt).ThenByDescending(report => report.Id).Select(report => report.Id).FirstOrDefaultAsync(ct);
+                if(newest == evaluated.Id)
+                {
+                    var progress = await db.Progress.FirstOrDefaultAsync(row => row.ResolutionId == request.ResolutionId && row.NationalId == request.NationalId, ct);
+                    if(progress is not null) { progress.ApprovalStatus = evaluated.ApprovalStatus; progress.AdminFeedback = request.Grade == "needs-work" ? request.Comment?.Trim() ?? "" : ""; if(request.Grade == "needs-work") progress.Status = "in_progress"; }
+                }
+            }
+        }
         db.Events.Add(new ResolutionEvent{ResolutionId=request.ResolutionId,NationalId=quality.ReviewerId,UserName=quality.ReviewerName,Text="ارزیابی کیفیت ارسال کاربر در کارنامه ثبت شد.",CreatedAt=quality.ReviewedAt});
         await db.SaveChangesAsync(ct);return Results.Ok(quality);
     }
