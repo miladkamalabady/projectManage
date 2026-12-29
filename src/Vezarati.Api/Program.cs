@@ -1375,6 +1375,7 @@ app.MapPost("/api/resolutions/{id:int}/completion-report", async (int id, HttpRe
          db.ResolutionGroups.Any(group => group.ResolutionId == id && group.GroupId == member.GroupId)));
     if (!direct && !inGroup && !(resolution.PublishToAll && !(resolution.IsSpecialTracking && resolution.SpecialTrackingType == "provincial")) && !await MinisterLiaisonAccess.CanRespond(db, context.User, id)) return Results.StatusCode(StatusCodes.Status403Forbidden);
 
+    var reevaluation = await PerformanceReport.RequiresReevaluation(db, id, nationalId, context.RequestAborted);
     var writtenPaths = new List<string>();
     var reportId = 0;
     await using var transaction = await db.Database.BeginTransactionAsync();
@@ -1383,17 +1384,17 @@ app.MapPost("/api/resolutions/{id:int}/completion-report", async (int id, HttpRe
     var progress = resolution.Progress.FirstOrDefault(item => item.NationalId == nationalId);
     if (progress is null) { progress = new ResolutionProgress { ResolutionId = id, NationalId = nationalId }; resolution.Progress.Add(progress); }
     progress.ReportText = text;
-    progress.ApprovalStatus = "approved";
+    progress.ApprovalStatus = reevaluation ? "pending" : "approved";
     progress.AdminFeedback = "";
     progress.UpdatedAt = DateTimeOffset.UtcNow;
-    progress.Status = "completed";
+    progress.Status = reevaluation ? "in_progress" : "completed";
     var personName = await db.Users.Where(person => person.NationalId == nationalId).Select(person => person.DisplayName).FirstOrDefaultAsync() ?? requestedUserName ?? context.User.Identity?.Name ?? nationalId;
     var submittedAt = DateTimeOffset.UtcNow;
-    var report = new ResolutionReport { ResolutionId = id, NationalId = nationalId, UserName = personName, Text = text, ReportType = "completion", PeriodKey = "completion:" + submittedAt.ToUnixTimeMilliseconds(), ApprovalStatus = "approved", SubmittedAt = submittedAt };
+    var report = new ResolutionReport { ResolutionId = id, NationalId = nationalId, UserName = personName, Text = text, ReportType = "completion", PeriodKey = "completion:" + submittedAt.ToUnixTimeMilliseconds(), ApprovalStatus = reevaluation ? "pending" : "approved", SubmittedAt = submittedAt };
     db.ResolutionReports.Add(report);
     db.Events.Add(new ResolutionEvent { ResolutionId = id, NationalId = nationalId, UserName = personName, Text = "گزارش اقدام ثبت شد.", CreatedAt = submittedAt });
     var notifyKey = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
-    var reportNotificationText = "بخش: "+BaleMessageText.Section(resolution)+"\n"+"✅ گزارش اقدام شما با موفقیت ثبت و تأیید شد.\n"
+    var reportNotificationText = "بخش: "+BaleMessageText.Section(resolution)+"\n"+(reevaluation ? "⏳ گزارش اصلاح‌شده ثبت شد و در حال بررسی است.\n" : "✅ گزارش اقدام شما با موفقیت ثبت و تأیید شد.\n")
         + "📌 مصوبه شماره " + resolution.Number + " · شناسه یکتا: " + resolution.Id + " (#مصوبه_" + resolution.Number + ")\n"
         + "🎯 وضعیت پیگیری شما به «انجام‌شده» تغییر کرد.\n"
         + "📝 شرح اقدام و " + (files.Count > 0 ? "پیوست‌های ارسالی شما (" + files.Count + " فایل) " : "گزارش ثبت‌شدهٔ شما ")
@@ -1402,7 +1403,7 @@ app.MapPost("/api/resolutions/{id:int}/completion-report", async (int id, HttpRe
     await db.SaveChangesAsync();
     reportId = report.Id;
 
-    PerformanceReport.RegisterInitialQuality(db, report);
+    PerformanceReport.RegisterInitialQuality(db, report, reevaluation);
     await ReportAttachments.Save(db, environment.ContentRootPath, report, files, writtenPaths, context.RequestAborted);
     await db.SaveChangesAsync();
         await transaction.CommitAsync();
@@ -1465,16 +1466,17 @@ app.MapPost("/api/resolutions/{id:int}/reports", async (int id, HttpRequest http
     var reportPeriodKey = submittedPeriods.Contains(period.Key) ? PeriodicReportPolicy.RepeatKey(period.Key) : period.Key;
     var personName = await db.Users.Where(person => person.NationalId == nationalId).Select(person => person.DisplayName).FirstOrDefaultAsync() ?? context.User.Identity?.Name ?? nationalId;
     var submittedAt = DateTimeOffset.UtcNow;
+    var reevaluation = await PerformanceReport.RequiresReevaluation(db, id, nationalId, context.RequestAborted);
     var writtenPaths = new List<string>();
     await using var transaction = await db.Database.BeginTransactionAsync();
     try
     {
-    var report = new ResolutionReport { ResolutionId = id, NationalId = nationalId, UserName = personName, Text = text, ReportType = "periodic", PeriodKey = reportPeriodKey, ApprovalStatus = "approved", SubmittedAt = submittedAt };
+    var report = new ResolutionReport { ResolutionId = id, NationalId = nationalId, UserName = personName, Text = text, ReportType = "periodic", PeriodKey = reportPeriodKey, ApprovalStatus = reevaluation ? "pending" : "approved", SubmittedAt = submittedAt };
     db.ResolutionReports.Add(report);
     db.Events.Add(new ResolutionEvent { ResolutionId = id, NationalId = nationalId, UserName = personName, Text = "گزارش دوره‌ای (" + period.Key + ") برای مصوبه " + resolution.Number + " ثبت شد.", CreatedAt = submittedAt });
     db.Notifications.Add(new UserNotification { NationalId = primaryAdminNationalId, ResolutionId = id, Type = "periodic-report", DateKey = id + ":" + submittedAt.ToUnixTimeMilliseconds(), Text = "گزارش دوره‌ای جدید از " + personName + " برای مصوبه " + resolution.Number + " ثبت شد.", CreatedAt = submittedAt });
     await db.SaveChangesAsync();
-    PerformanceReport.RegisterInitialQuality(db, report);
+    PerformanceReport.RegisterInitialQuality(db, report, reevaluation);
     await ReportAttachments.Save(db, environment.ContentRootPath, report, files, writtenPaths, context.RequestAborted);
     await db.SaveChangesAsync();
     await transaction.CommitAsync();
