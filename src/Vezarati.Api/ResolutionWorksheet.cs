@@ -25,7 +25,7 @@ static class ResolutionWorksheet
   var rows=data.Select(work=>{
     var submitted=reports.Where(report=>report.ResolutionId==work.Id).ToList();
     var own=progress.FirstOrDefault(row=>row.ResolutionId==work.Id);
-    var texts=submitted.Count>0?string.Join("\\n\\n",submitted.Select(report=>JalaliDate.FromGregorian(DateOnly.FromDateTime(report.SubmittedAt.ToOffset(TimeSpan.FromHours(3.5)).DateTime))+" - "+report.Text)):own?.ReportText??"";
+    var texts=submitted.Count>0?string.Join("\n\n",submitted.Select(report=>JalaliDate.FromGregorian(DateOnly.FromDateTime(report.SubmittedAt.ToOffset(TimeSpan.FromHours(3.5)).DateTime))+" - "+report.Text)):own?.ReportText??"";
     var date=submitted.Count>0?JalaliDate.FromGregorian(DateOnly.FromDateTime(submitted.Last().SubmittedAt.ToOffset(TimeSpan.FromHours(3.5)).DateTime)):own is not null&&!string.IsNullOrWhiteSpace(own.ReportText)?JalaliDate.FromGregorian(DateOnly.FromDateTime(own.UpdatedAt.ToOffset(TimeSpan.FromHours(3.5)).DateTime)):"";
     var status=(own?.Status??"before") switch {"completed"=>"انجام‌شده","in_progress"=>"در حال پیگیری","delayed"=>"با تأخیر","rejected"=>"رد شده",_=>"قبل از اجرا"};
     return new Row(work.Id,work.Meeting,JalaliDate.FromGregorian(work.Date),work.Text,work.Number,"",texts,date,status);
