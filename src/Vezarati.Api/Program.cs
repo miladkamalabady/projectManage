@@ -1554,7 +1554,7 @@ app.MapGet("/api/reports/bale-messages", async (HttpContext context, AppDb db, s
     });
     return Results.Ok(new { total, page, pageSize, items });
 });
-app.MapGet("/api/reports/submissions", async (AppDb db, HttpContext context, string? q, string? person, string? province, int? unit, string? approval, string? priority, DateOnly? from, DateOnly? to, int? page, int? resolutionId) =>
+app.MapGet("/api/reports/submissions", async (AppDb db, HttpContext context, string? q, string? person, string? province, int? unit, string? approval, string? priority, DateOnly? from, DateOnly? to, int? page, int? resolutionId, string? evaluation) =>
 {
     var allowedResolutions = AdminAccess.Filter(db.Resolutions, context.User, db).Select(item => item.Id);
     var query = db.ResolutionReports.AsNoTracking().Where(report => allowedResolutions.Contains(report.ResolutionId));
@@ -1576,6 +1576,17 @@ app.MapGet("/api/reports/submissions", async (AppDb db, HttpContext context, str
     if (approval == "unapproved") query = query.Where(report => report.ApprovalStatus != "approved");
     if (from.HasValue) { var start = new DateTimeOffset(from.Value.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(3.5)); query = query.Where(report => report.SubmittedAt >= start); }
     if (to.HasValue) { var end = new DateTimeOffset(to.Value.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(3.5)); query = query.Where(report => report.SubmittedAt < end); }
+    if (!string.IsNullOrWhiteSpace(evaluation))
+    {
+        if (evaluation is not ("acceptable" or "needs-work" or "pending" or "unreviewed" or "legacy"))
+            return Results.BadRequest(new { error = "فیلتر ارزیابی معتبر نیست." });
+        var candidates = await (from report in query
+            join setting in db.Settings.AsNoTracking() on "performance-quality:report:" + report.Id.ToString() equals setting.Key into matches
+            from setting in matches.DefaultIfEmpty()
+            select new { report.Id, Value = setting == null ? null : setting.Value }).ToListAsync(context.RequestAborted);
+        var matchingIds = candidates.Where(row => PerformanceReport.ActionEvaluation(row.Value) == evaluation).Select(row => row.Id).ToArray();
+        query = query.Where(report => matchingIds.Contains(report.Id));
+    }
     var total = page.HasValue ? await query.CountAsync() : 0;
     var ordered = query.Include(report => report.Resolution).OrderByDescending(report => report.SubmittedAt).ThenByDescending(report => report.Id);
     var reports = page.HasValue
@@ -1587,6 +1598,9 @@ app.MapGet("/api/reports/submissions", async (AppDb db, HttpContext context, str
         .GroupBy(person => person.NationalId.Trim(), StringComparer.OrdinalIgnoreCase)
         .ToDictionary(group => group.Key, group => (group.First().DisplayName, group.First().Title), StringComparer.OrdinalIgnoreCase);
     var reportIds = reports.Select(report => report.Id).ToList();
+    var evaluationKeys = reportIds.Select(id => "performance-quality:report:" + id).ToList();
+    var evaluationValues = await db.Settings.AsNoTracking().Where(setting => evaluationKeys.Contains(setting.Key))
+        .ToDictionaryAsync(setting => setting.Key, setting => setting.Value, context.RequestAborted);
     var attachments = await db.Attachments.AsNoTracking()
         .Where(file => file.ResolutionReportId.HasValue && reportIds.Contains(file.ResolutionReportId.Value))
         .Select(file => new
@@ -1618,6 +1632,7 @@ app.MapGet("/api/reports/submissions", async (AppDb db, HttpContext context, str
         report.SubmittedAt,
         report.ApprovalStatus,
         report.AdminFeedback,
+        Evaluation = PerformanceReport.ActionEvaluation(evaluationValues.GetValueOrDefault("performance-quality:report:" + report.Id)),
         DueDate = report.ReportType == "periodic" ? PeriodicReportPolicy.BaseKey(report.PeriodKey).Split(':').LastOrDefault() : null,
         Attachments = attachments.Where(file => file.ResolutionReportId == report.Id).ToList()
     }).ToList();
