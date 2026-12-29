@@ -59,11 +59,12 @@ static class MinisterBrief
                 overdueDays=item.Status=="completed"||!item.DueDate.HasValue?0:Math.Max(0,ProvincialTrips.CurrentDate.DayNumber-item.DueDate.Value.DayNumber)};
         }).ToList();
     }
-    public static async Task<IResult> Options(HttpContext context,AppDb db,string? from,string? to,string? cohort,string? type,string? q,int page=1)
+    public static async Task<IResult> Options(HttpContext context,AppDb db,string? from,string? to,string? cohort,string? type,string? q,int page=1,int? resolutionId=null)
     {
         var loaded=await Load(context,db,from,to,cohort,type);if(loaded.Error is not null)return loaded.Error;
         var population=loaded.Data!;var ids=population.Rows.Keys.ToList();
         var query=db.Resolutions.AsNoTracking().Where(item=>ids.Contains(item.Id));
+        if(resolutionId.HasValue)query=query.Where(item=>item.Id==resolutionId.Value);
         if(!string.IsNullOrWhiteSpace(q)){var term=q.Trim();query=query.Where(item=>item.Number.Contains(term)||item.Text.Contains(term)||item.Id.ToString()==term);}
         var total=await query.CountAsync(context.RequestAborted);page=Math.Max(1,page);
         var chosen=await query.OrderBy(item=>item.Status=="completed").ThenBy(item=>item.DueDate).ThenBy(item=>item.Id).Skip((page-1)*20).Take(20).Select(item=>item.Id).ToListAsync(context.RequestAborted);
