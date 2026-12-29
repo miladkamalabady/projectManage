@@ -86,14 +86,13 @@ static class PerformanceReport
     }
     public static async Task<bool> RequiresReevaluation(AppDb db, int resolutionId, string nationalId, CancellationToken ct)
     {
-        if (await db.Progress.AsNoTracking().AnyAsync(row => row.ResolutionId == resolutionId && row.NationalId == nationalId && row.ApprovalStatus == "rejected", ct)) return true;
         var last = await db.ResolutionReports.AsNoTracking().Where(row => row.ResolutionId == resolutionId && row.NationalId == nationalId)
             .OrderByDescending(row => row.SubmittedAt).ThenByDescending(row => row.Id).Select(row => new { row.Id, row.ApprovalStatus }).FirstOrDefaultAsync(ct);
-        if (last is null) return false;
-        if (last.ApprovalStatus == "rejected") return true;
+        if (last is null) return await db.Progress.AsNoTracking().AnyAsync(row => row.ResolutionId == resolutionId && row.NationalId == nationalId && (row.ApprovalStatus == "rejected" || row.ApprovalStatus == "pending"), ct);
+        if (last.ApprovalStatus is "rejected" or "pending") return true;
         var stored = await db.Settings.AsNoTracking().Where(row => row.Key == Prefix + "report:" + last.Id).Select(row => row.Value).FirstOrDefaultAsync(ct);
         if (string.IsNullOrWhiteSpace(stored)) return false;
-        try { return JsonSerializer.Deserialize<Quality>(stored)?.Grade == "needs-work"; }
+        try { return JsonSerializer.Deserialize<Quality>(stored)?.Grade is "needs-work" or "pending"; }
         catch (JsonException) { return false; }
     }
 
