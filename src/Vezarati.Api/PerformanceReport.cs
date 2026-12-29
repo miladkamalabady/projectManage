@@ -241,6 +241,7 @@ static class PerformanceReport
         app.MapGet("/api/reports/performance",Get);
         app.MapGet("/api/reports/performance/me",Self);
         app.MapGet("/api/reports/performance/me/needs-work",SelfNeedsWork);
+        app.MapGet("/api/reports/performance/me/quality",SelfQuality);
         app.MapGet("/api/reports/performance/trend",PerformanceTrend.Read);
         app.MapGet("/api/reports/performance/export",Export);
         app.MapGet("/api/reports/performance/resolution-reviews", ResolutionReviews);
@@ -297,6 +298,21 @@ static class PerformanceReport
         }
         return Results.Ok(new{from=start?.ToString("yyyy-MM-dd")??"",to=end?.ToString("yyyy-MM-dd")??"",cohort,metrics=selectedMetrics,policy,meetingFrom=meetingStart,meetingTo=meetingEnd,summary,total=cards.Count,matchingPopulation=status is null or "" or "all"?(int?)candidates.Count:null,page,pageSize=50,topFive=TopLeaders(cards).Select(card=>new{card.NationalId,card.DisplayName,card.LastName,card.Title,card.Unit,card.Score,card.Rank}),items=export=="json"?cards:cards.Skip((page-1)*50).Take(50)});
     }
+    public static async Task<IResult> SelfQuality(HttpContext context, AppDb db)
+    {
+        if (context.User.Identity?.IsAuthenticated != true) return Results.Unauthorized();
+        var id = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrWhiteSpace(id)) return Results.Unauthorized();
+        var data = await ReadRange(db, context.User, null, null, "all", context.RequestAborted, id);
+        var latest = Obligations(data, id).Where(row => row.Latest is not null)
+            .GroupBy(row => row.Work.Id)
+            .Select(group => group.OrderByDescending(row => row.Latest!.SubmittedAt).First())
+            .Where(row => row.Review?.Grade == "needs-work")
+            .ToDictionary(row => row.Work.Id, row => row.Review!.Comment);
+        context.Response.Headers.CacheControl = "no-store";
+        return Results.Ok(latest);
+    }
+
     public static async Task<IResult> SelfNeedsWork(HttpContext context, AppDb db)
     {
         if (context.User.Identity?.IsAuthenticated != true) return Results.Unauthorized();
