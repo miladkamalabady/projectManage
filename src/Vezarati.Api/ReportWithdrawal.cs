@@ -23,7 +23,7 @@ static class ReportWithdrawal
         var query=db.ResolutionReports.AsNoTracking().Where(report=>report.ResolutionId==id&&report.NationalId==person);
         var total=await query.CountAsync(ct);page=Math.Max(1,page);
         var reports=await query.OrderByDescending(report=>report.SubmittedAt).ThenByDescending(report=>report.Id).Skip((page-1)*20).Take(20).ToListAsync(ct);
-        return Results.Ok(new{serverTime=now,total,page,items=reports.Select(report=>new{report.Id,report.Text,report.ReportType,report.PeriodKey,report.SubmittedAt,deleteUntil=report.SubmittedAt.AddMinutes(30),canDelete=CanDelete(report.NationalId,report.SubmittedAt,person,now)})});
+        return Results.Ok(new{serverTime=now,total,page,items=reports.Select(report=>new{report.Id,report.Text,report.ReportType,report.PeriodKey,report.SubmittedAt,report.ApprovalStatus,report.AdminFeedback,deleteUntil=report.SubmittedAt.AddMinutes(30),canDelete=CanDelete(report.NationalId,report.SubmittedAt,person,now)})});
     }
 
     public static async Task<IResult> Delete(int id,int reportId,HttpContext context,AppDb db,string contentRoot,ILogger logger)
