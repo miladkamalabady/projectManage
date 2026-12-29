@@ -1396,7 +1396,7 @@ app.MapPost("/api/resolutions/{id:int}/completion-report", async (int id, HttpRe
     var notifyKey = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
     var reportNotificationText = "بخش: "+BaleMessageText.Section(resolution)+"\n"+(reevaluation ? "⏳ گزارش اصلاح‌شده ثبت شد و در حال بررسی است.\n" : "✅ گزارش اقدام شما با موفقیت ثبت و تأیید شد.\n")
         + "📌 مصوبه شماره " + resolution.Number + " · شناسه یکتا: " + resolution.Id + " (#مصوبه_" + resolution.Number + ")\n"
-        + "🎯 وضعیت پیگیری شما به «انجام‌شده» تغییر کرد.\n"
+        + (reevaluation ? "🎯 وضعیت پیگیری شما تا ارزیابی مجدد در حال پیگیری است.\n" : "🎯 وضعیت پیگیری شما به «انجام‌شده» تغییر کرد.\n")
         + "📝 شرح اقدام و " + (files.Count > 0 ? "پیوست‌های ارسالی شما (" + files.Count + " فایل) " : "گزارش ثبت‌شدهٔ شما ")
         + "در سوابق مصوبه نگهداری می‌شود. ممنون از پیگیری شما 🌟";
     db.Notifications.Add(new UserNotification { NationalId = nationalId, ResolutionId = id, Type = "report-confirmed", DateKey = id + ":" + notifyKey, Text = reportNotificationText, CreatedAt = DateTimeOffset.UtcNow });
