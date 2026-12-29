@@ -415,6 +415,21 @@ static class PerformanceReport
             .GroupBy(row => row.ResolutionId).ToDictionary(group => group.Key, group => group.Count()));
     }
 
+    // Only an evaluator's saved decision counts as a manual evaluation.
+    public static string ActionEvaluation(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "unreviewed";
+        try
+        {
+            var quality=JsonSerializer.Deserialize<Quality>(value);
+            if (quality?.Grade=="pending") return "pending";
+            if (quality is not null && !string.IsNullOrWhiteSpace(quality.ReviewerId))
+                return quality.Grade switch { "acceptable"=>"acceptable", "needs-work"=>"needs-work", "complete"=>"legacy", _=>"unreviewed" };
+        }
+        catch (JsonException) { }
+        return "unreviewed";
+    }
+
     private static Quality? ReadManualQuality(string value)
     {
         try
