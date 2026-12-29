@@ -89,7 +89,7 @@ static class MinisterFollowups
         return await DashboardTasks.ReadPersonReports(db, id, people, ct);
     }
 
-    public static async Task<IResult> Report(HttpContext context, AppDb db, string? q, string? status, string? from, string? to, bool print = false, int page = 1, string? category = null, string? priority = null, string? information = null, string? presence = null, string? format = null, bool allPages = false, string? person = null, string? unit = null, string? province = null, string? groupId = null)
+    public static async Task<IResult> Report(HttpContext context, AppDb db, string? q, string? status, string? from, string? to, bool print = false, int page = 1, string? category = null, string? priority = null, string? information = null, string? presence = null, string? format = null, bool allPages = false, string? person = null, string? unit = null, string? province = null, string? groupId = null, int? resolutionId = null)
     {
         if (!AdminAccess.IsAdmin(context.User)) return Results.Forbid();
         context.Response.Headers.CacheControl="no-store";
@@ -104,6 +104,7 @@ static class MinisterFollowups
         var today = ProvincialTrips.CurrentDate;
         var query = AdminAccess.Filter(db.Resolutions.AsNoTracking(), context.User, db)
             .Where(item => item.IsSpecialTracking && item.SpecialTrackingType != "provincial" && !item.IsArchived);
+        if (resolutionId.HasValue) query = query.Where(item => item.Id == resolutionId.Value);
         if (!string.IsNullOrWhiteSpace(person))
         {
             person = person.Trim();
