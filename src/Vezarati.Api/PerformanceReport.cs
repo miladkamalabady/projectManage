@@ -312,7 +312,9 @@ static class PerformanceReport
                     var reports=group.Where(row=>row.Latest is not null).OrderByDescending(row=>row.Latest!.SubmittedAt).ToList();
                     var submittedKeys=reports.Where(row=>row.Latest!.Type=="periodic").Select(row=>PeriodicReportPolicy.BaseKey(row.Latest!.PeriodKey)).ToHashSet();
                     var missing=work.Periodic?Periods(work,data.From,through,null).Where(period=>!submittedKeys.Contains(period.Key)).ToList():new List<(string Key,DateOnly Due)>();
-                    return new { Work=work, Rows=group.ToList(), Reports=reports, Missing=missing };
+                    var futureEnd=work.DueDate??ProvincialTrips.CurrentDate.AddYears(1);
+                    var upcoming=work.Periodic?Periods(work,ProvincialTrips.CurrentDate.AddDays(1),futureEnd,null).Take(120).ToList():new List<(string Key,DateOnly Due)>();
+                    return new { Work=work, Rows=group.ToList(), Reports=reports, Missing=missing, Upcoming=upcoming };
                 }).Where(group=>(!pendingOnly||(group.Reports.Count==0||group.Missing.Count>0))&&(!needsWorkOnly||group.Rows.Any(row=>row.Review?.Grade=="needs-work")))
                   .OrderByDescending(group=>group.Missing.Count).ThenBy(group=>group.Work.DueDate).ThenBy(group=>group.Work.Id).ToList();
                 var selectedGroups=groups.Skip((page-1)*50).Take(50).ToList();
@@ -322,7 +324,7 @@ static class PerformanceReport
                 var texts=await db.ResolutionReports.AsNoTracking().Where(report=>reportIds.Contains(report.Id)).ToDictionaryAsync(report=>report.Id,report=>report.Text,ct);
                 return Results.Ok(new{from=start?.ToString("yyyy-MM-dd")??"",to=end?.ToString("yyyy-MM-dd")??"",cohort,metrics=selectedMetrics,policy,meetingFrom=meetingStart,meetingTo=meetingEnd,card=cards.FirstOrDefault(card=>card.NationalId==person)??Evaluate(data,user,selectedMetrics,policy),total=groups.Count,page,pendingOnly,
                     items=selectedGroups.Select(group=>new{resolutionId=group.Work.Id,group.Work.Number,meetingDate=group.Work.SessionDate??group.Work.MeetingDate,meetingTitle=group.Work.MeetingTitle,text=names.GetValueOrDefault(group.Work.Id,""),group.Work.DueDate,periodic=group.Work.Periodic,
-                        hasReport=group.Reports.Count>0,missingPeriods=group.Missing.Select(period=>new{period.Key,dueDate=period.Due}),
+                        hasReport=group.Reports.Count>0,missingPeriods=group.Missing.Select(period=>new{period.Key,dueDate=period.Due}),upcomingPeriods=group.Upcoming.Select(period=>new{period.Key,dueDate=period.Due}),upcomingLimited=group.Work.DueDate is null||group.Upcoming.Count==120,
                         reports=group.Reports.Select(row=>new{periodKey=row.Latest!.PeriodKey,reportType=row.Latest.Type,submittedAt=row.Latest.SubmittedAt,text=row.Latest.Id.HasValue?texts.GetValueOrDefault(row.Latest.Id.Value,""):"",quality=row.Review,approvalStatus=row.Latest.ApprovalStatus})})});
             }
             var rows=Obligations(data,person).Where(row=>(!pendingOnly||row.Latest is null)&&(!needsWorkOnly||row.Review?.Grade=="needs-work")).OrderByDescending(row=>row.Latest is not null&&row.Review is null).ThenByDescending(row=>row.DelayDays).ThenBy(row=>row.DueDate).ToList();
