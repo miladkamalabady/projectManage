@@ -1416,7 +1416,7 @@ app.MapPost("/api/resolutions/{id:int}/completion-report", async (int id, HttpRe
         throw;
     }
     await ResolutionStatusUpdater.RefreshResolutionStatuses(db);
-    return Results.Ok(new { submitted = true, reportId, attachmentCount = files.Count });
+    return Results.Ok(new { submitted = true, reportId, attachmentCount = files.Count, approvalStatus = reevaluation ? "pending" : "approved" });
 });
 
 
