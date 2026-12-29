@@ -459,7 +459,7 @@ static class PerformanceReport
                 if(newest == evaluated.Id)
                 {
                     var progress = await db.Progress.FirstOrDefaultAsync(row => row.ResolutionId == request.ResolutionId && row.NationalId == request.NationalId, ct);
-                    if(progress is not null) { progress.ApprovalStatus = evaluated.ApprovalStatus; progress.AdminFeedback = request.Grade == "needs-work" ? request.Comment?.Trim() ?? "" : ""; if(request.Grade == "needs-work") progress.Status = "in_progress"; }
+                    if(progress is not null) { progress.ApprovalStatus = evaluated.ApprovalStatus; progress.AdminFeedback = request.Grade == "needs-work" ? request.Comment?.Trim() ?? "" : ""; if(request.Grade == "needs-work") progress.Status = "in_progress"; else if(evaluated.ReportType == "completion") progress.Status = "completed"; }
                 }
             }
         }
