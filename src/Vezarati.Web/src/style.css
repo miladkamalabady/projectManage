@@ -1267,3 +1267,9 @@
 .performance-resolution-item[open] > summary { background:#eef4fc; }
 .performance-resolution-details { padding:8px 14px 14px; }
 .performance-missing-periods { background:#fff4db; color:#80520c; border-radius:8px; padding:10px; line-height:2; }
+
+.user-resolution-results { display:flex; flex-direction:column; gap:0; border:1px solid #e1e7ef; border-radius:10px; overflow:hidden; }
+.user-resolution-result.inbox-result { display:flex; align-items:center; gap:12px; width:100%; min-width:0; border:0; border-bottom:1px solid #e7ecf2; border-radius:0; background:#fff; padding:13px 15px; text-align:right; cursor:pointer; }
+.user-resolution-result.inbox-result:last-child { border-bottom:0; }
+.user-resolution-result.inbox-result:hover,.user-resolution-result.inbox-result:focus-visible { background:#f3f6fb; outline:2px solid #cbd9ed; outline-offset:-2px; }
+@media (max-width:900px) { .user-resolution-result.inbox-result { flex-wrap:wrap; } .user-resolution-result.inbox-result .resolution-inbox-tags { order:3; width:100%; } }
