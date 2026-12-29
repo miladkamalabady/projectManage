@@ -2501,10 +2501,11 @@ export default function App() {
       </section>}
       {tab === "provincial-trips" && adminScope === "provincial" && <ProvincialPoles api={fetchApi} provinces={iranProvinceOptions} users={users}/>}
       {tab === "provincial-trips" && isAdmin && <section className="panel"><ResolutionIdField value={provincialResolutionId} onChange={setProvincialResolutionId}/><label>جستجوی مصوبات همه سفرها<input value={provincialResolutionQuery} onChange={event=>setProvincialResolutionQuery(event.target.value)} placeholder="شماره، شناسه یا متن مصوبه"/></label>{(provincialResolutionQuery.trim()||provincialResolutionId) && renderSpecialItems(provincialItems.filter(item=>(!provincialResolutionId||item.id===Number(provincialResolutionId))&&normalizeSearchText(toLatinDigits(`${item.id} ${item.number} ${item.text} ${item.notes} ${item.province??""}`)).includes(normalizeSearchText(toLatinDigits(provincialResolutionQuery.trim())))))}</section>}
+      {tab === "provincial-trips" && !isAdmin && <section className="panel"><ResolutionIdField value={provincialResolutionId} onChange={setProvincialResolutionId}/></section>}
       {tab === "provincial-trips" && <ProvincialTrips api={fetchApi} admin={isAdmin} formatDate={formatDate} today={tehranDate}
         onCreate={(trip, draft) => openCreateResolution(undefined, true, "provincial", trip, draft)}
         focusedTripId={specialDetail ? specialDetail.provincialTripId ?? null : undefined}
-        renderItems={(tripId,title)=><><h3>مصوبات قطعی سفر</h3>{renderSpecialItems(provincialItems.filter(item=>(item.provincialTripId??null)===tripId&&!item.isCommitteeDraft),title)}{isAdmin&&<><h3>پیش‌نویس‌های سفر</h3>{renderSpecialItems(provincialItems.filter(item=>(item.provincialTripId??null)===tripId&&item.isCommitteeDraft),title)}</>}</>}
+        renderItems={(tripId,title)=><><h3>مصوبات قطعی سفر</h3>{renderSpecialItems(provincialItems.filter(item=>(!provincialResolutionId||item.id===Number(provincialResolutionId))&&(item.provincialTripId??null)===tripId&&!item.isCommitteeDraft),title)}{isAdmin&&<><h3>پیش‌نویس‌های سفر</h3>{renderSpecialItems(provincialItems.filter(item=>(!provincialResolutionId||item.id===Number(provincialResolutionId))&&(item.provincialTripId??null)===tripId&&item.isCommitteeDraft),title)}</>}</>}
         renderPrint={trip => <button type="button" className="secondary" onClick={() => setPrintTrip(trip)}
           disabled={!provincialItems.some(item => item.provincialTripId === trip.id && item.isCommitteeDraft)}>چاپ پیش‌نویس‌های کمیته</button>}
       />}
