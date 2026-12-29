@@ -148,6 +148,7 @@ static class AdminStatus
         var matching = data.Entries.Where(entry => view == "person-tasks"
             ? entry.People.Any(person => person.NationalId == personId && PersonMatches(entry, person, status))
             : Matches(entry, status)).ToList();
+        if ((view is null or "resolutions") && resolutionId.HasValue) matching = matching.Where(entry => entry.Task.Id == resolutionId.Value).ToList();
         if (term.Length > 0)
         {
             var scope = AdminAccess.Filter(db.Resolutions.AsNoTracking(), context.User, db);
