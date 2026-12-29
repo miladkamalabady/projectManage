@@ -812,7 +812,7 @@ app.MapGet("/api/dashboard", async (HttpContext context, AppDb db, bool? details
     {
         resolution.IsAssignedToCurrentUser = resolution.Assignments.Any(assignment => assignment.NationalId == id) || (resolution.GroupId.HasValue && groupIds.Contains(resolution.GroupId.Value)) || resolution.GroupAssignments.Any(group => groupIds.Contains(group.GroupId));
         foreach (var progress in resolution.Progress.Where(progress => progress.NationalId != id)) { progress.ReportText = ""; progress.AdminFeedback = ""; progress.ApprovalStatus = "none"; progress.NationalId = ""; }
-        foreach (var entry in resolution.Events) entry.NationalId = "";
+        resolution.Events = resolution.Events.Where(entry => entry.NationalId == id).ToList();
         foreach (var assignment in resolution.Assignments) assignment.NationalId = "";
         foreach (var attachment in resolution.Attachments) attachment.UploadedBy = "";
     }
@@ -1044,7 +1044,7 @@ app.MapGet("/api/resolutions", async (HttpContext context, AppDb db, string? vie
     {
         resolution.IsAssignedToCurrentUser = resolution.Assignments.Any(assignment => assignment.NationalId == id) || (resolution.GroupId.HasValue && groupIds.Contains(resolution.GroupId.Value)) || resolution.GroupAssignments.Any(group => groupIds.Contains(group.GroupId));
         foreach (var progress in resolution.Progress.Where(progress => progress.NationalId != id)) { progress.ReportText = ""; progress.AdminFeedback = ""; progress.ApprovalStatus = "none"; progress.NationalId = ""; }
-        foreach (var entry in resolution.Events) entry.NationalId = "";
+        resolution.Events = resolution.Events.Where(entry => entry.NationalId == id).ToList();
         foreach (var assignment in resolution.Assignments) assignment.NationalId = "";
         foreach (var attachment in resolution.Attachments) attachment.UploadedBy = "";
     }
