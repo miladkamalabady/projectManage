@@ -1,6 +1,6 @@
 type Task = { id: number; status: string; progress?: { nationalId: string; status: string }[] };
 export function personalTaskStatus(item: Task, nationalId: string): string {
-  return item.status === "cancelled" ? "cancelled" : item.progress?.find(progress => progress.nationalId === nationalId)?.status || item.status;
+  return item.status === "cancelled" ? "cancelled" : item.progress?.find(progress => progress.nationalId === nationalId)?.status || "before";
 }
 export function orderUserTasks<T extends Task>(items: T[], nationalId: string, submittedIds: number[] = []): T[] {
   const submitted = new Set(submittedIds);
