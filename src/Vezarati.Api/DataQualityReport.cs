@@ -78,11 +78,17 @@ static class DataQualityReport
         var orphanEvents = db.Events.IgnoreQueryFilters().AsNoTracking()
             .Where(row => !allResolutions.Any(item => item.Id == row.ResolutionId))
             .Select(row => new { kind = "رویداد", id = row.Id, resolutionId = row.ResolutionId, nationalId = "" });
-        var orphans = orphanAssignments.Concat(orphanProgress).Concat(orphanReports).Concat(orphanGroupLinks).Concat(orphanGroupMembers).Concat(orphanAttachments).Concat(orphanEvents);
+        var orphanSources = new[] { orphanAssignments, orphanProgress, orphanReports, orphanGroupLinks, orphanGroupMembers, orphanAttachments, orphanEvents };
+        var orphanItems = await orphanAssignments.Take(0).ToListAsync(ct);
+        var orphanCount = 0;
         var unknownProgress = db.Progress.IgnoreQueryFilters().AsNoTracking().Where(row => row.Status != "before" && row.Status != "in_progress" && row.Status != "completed" && row.Status != "delayed" && row.Status != "rejected" && row.Status != "cancelled");
-        var orphanCount = context.User.IsInRole(AdminAccess.Full) ? await orphans.CountAsync(ct) : 0;
         var unknownProgressCount = context.User.IsInRole(AdminAccess.Full) ? await unknownProgress.CountAsync(ct) : 0;
-        var orphanItems = context.User.IsInRole(AdminAccess.Full) ? await orphans.OrderBy(row => row.kind).ThenByDescending(row => row.id).Take(40).ToListAsync(ct) : [];
+        if (context.User.IsInRole(AdminAccess.Full))
+            foreach (var source in orphanSources)
+            {
+                orphanCount += await source.CountAsync(ct);
+                if (orphanItems.Count < 40) orphanItems.AddRange(await source.OrderByDescending(row => row.id).Take(40 - orphanItems.Count).ToListAsync(ct));
+            }
         var unknownItems = context.User.IsInRole(AdminAccess.Full) ? await unknownProgress.OrderByDescending(row => row.Id).Take(40).Select(row => new { id = row.Id, resolutionId = row.ResolutionId, nationalId = row.NationalId, status = row.Status }).ToListAsync(ct) : [];
         return Results.Ok(new {
             checkedAt = DateTimeOffset.UtcNow, orphanCount, orphanItems, unknownProgressCount, unknownItems, usersTotal, usersWithoutMobileCount, usersWithoutMobile,
