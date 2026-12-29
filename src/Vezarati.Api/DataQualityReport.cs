@@ -65,7 +65,20 @@ static class DataQualityReport
         var orphanReports = db.ResolutionReports.IgnoreQueryFilters().AsNoTracking()
             .Where(row => !allResolutions.Any(item => item.Id == row.ResolutionId) || !allUsers.Any(user => user.NationalId == row.NationalId))
             .Select(row => new { kind = "گزارش", id = row.Id, resolutionId = row.ResolutionId, nationalId = row.NationalId });
-        var orphans = orphanAssignments.Concat(orphanProgress).Concat(orphanReports);
+        var orphanGroupLinks = db.ResolutionGroups.IgnoreQueryFilters().AsNoTracking()
+            .Where(row => !allResolutions.Any(item => item.Id == row.ResolutionId) || !db.Groups.Any(group => group.Id == row.GroupId))
+            .Select(row => new { kind = "ارجاع گروه", id = row.GroupId, resolutionId = row.ResolutionId, nationalId = "" });
+        var orphanGroupMembers = db.GroupMembers.IgnoreQueryFilters().AsNoTracking()
+            .Where(row => !db.Groups.Any(group => group.Id == row.GroupId) || !allUsers.Any(user => user.NationalId == row.NationalId))
+            .Select(row => new { kind = "عضویت گروه", id = row.Id, resolutionId = 0, nationalId = row.NationalId });
+        var orphanAttachments = db.Attachments.IgnoreQueryFilters().AsNoTracking()
+            .Where(row => !allResolutions.Any(item => item.Id == row.ResolutionId) ||
+                (row.ResolutionReportId.HasValue && !db.ResolutionReports.IgnoreQueryFilters().Any(report => report.Id == row.ResolutionReportId && report.ResolutionId == row.ResolutionId)))
+            .Select(row => new { kind = "پیوست", id = row.Id, resolutionId = row.ResolutionId, nationalId = "" });
+        var orphanEvents = db.Events.IgnoreQueryFilters().AsNoTracking()
+            .Where(row => !allResolutions.Any(item => item.Id == row.ResolutionId))
+            .Select(row => new { kind = "رویداد", id = row.Id, resolutionId = row.ResolutionId, nationalId = "" });
+        var orphans = orphanAssignments.Concat(orphanProgress).Concat(orphanReports).Concat(orphanGroupLinks).Concat(orphanGroupMembers).Concat(orphanAttachments).Concat(orphanEvents);
         var unknownProgress = db.Progress.IgnoreQueryFilters().AsNoTracking().Where(row => row.Status != "before" && row.Status != "in_progress" && row.Status != "completed" && row.Status != "delayed" && row.Status != "rejected" && row.Status != "cancelled");
         var orphanCount = context.User.IsInRole(AdminAccess.Full) ? await orphans.CountAsync(ct) : 0;
         var unknownProgressCount = context.User.IsInRole(AdminAccess.Full) ? await unknownProgress.CountAsync(ct) : 0;
