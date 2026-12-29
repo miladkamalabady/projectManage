@@ -54,8 +54,25 @@ static class DataQualityReport
         var usersWithoutTasks = usersWithoutTasksCount == 0 ? [] : await UserSamples(withoutTasks).ToListAsync(ct);
         var resolutionsWithoutDueDate = resolutionsWithoutDueDateCount == 0 ? [] : await ResolutionSamples(withoutDueDate).ToListAsync(ct);
         var resolutionsWithoutSpecificAssignees = resolutionsWithoutSpecificAssigneesCount == 0 ? [] : await ResolutionSamples(withoutSpecific).ToListAsync(ct);
+        var allResolutions = db.Resolutions.IgnoreQueryFilters().AsNoTracking();
+        var allUsers = db.Users.AsNoTracking();
+        var orphanAssignments = db.Assignments.IgnoreQueryFilters().AsNoTracking()
+            .Where(row => !allResolutions.Any(item => item.Id == row.ResolutionId) || !allUsers.Any(user => user.NationalId == row.NationalId))
+            .Select(row => new { kind = "ارجاع", id = row.Id, resolutionId = row.ResolutionId, nationalId = row.NationalId });
+        var orphanProgress = db.Progress.IgnoreQueryFilters().AsNoTracking()
+            .Where(row => !allResolutions.Any(item => item.Id == row.ResolutionId) || !allUsers.Any(user => user.NationalId == row.NationalId))
+            .Select(row => new { kind = "وضعیت پیگیری", id = row.Id, resolutionId = row.ResolutionId, nationalId = row.NationalId });
+        var orphanReports = db.ResolutionReports.IgnoreQueryFilters().AsNoTracking()
+            .Where(row => !allResolutions.Any(item => item.Id == row.ResolutionId) || !allUsers.Any(user => user.NationalId == row.NationalId))
+            .Select(row => new { kind = "گزارش", id = row.Id, resolutionId = row.ResolutionId, nationalId = row.NationalId });
+        var orphans = orphanAssignments.Concat(orphanProgress).Concat(orphanReports);
+        var unknownProgress = db.Progress.IgnoreQueryFilters().AsNoTracking().Where(row => row.Status != "before" && row.Status != "in_progress" && row.Status != "completed" && row.Status != "delayed" && row.Status != "rejected" && row.Status != "cancelled");
+        var orphanCount = context.User.IsInRole(AdminAccess.Full) ? await orphans.CountAsync(ct) : 0;
+        var unknownProgressCount = context.User.IsInRole(AdminAccess.Full) ? await unknownProgress.CountAsync(ct) : 0;
+        var orphanItems = context.User.IsInRole(AdminAccess.Full) ? await orphans.OrderBy(row => row.kind).ThenByDescending(row => row.id).Take(40).ToListAsync(ct) : [];
+        var unknownItems = context.User.IsInRole(AdminAccess.Full) ? await unknownProgress.OrderByDescending(row => row.Id).Take(40).Select(row => new { id = row.Id, resolutionId = row.ResolutionId, nationalId = row.NationalId, status = row.Status }).ToListAsync(ct) : [];
         return Results.Ok(new {
-            checkedAt = DateTimeOffset.UtcNow, usersTotal, usersWithoutMobileCount, usersWithoutMobile,
+            checkedAt = DateTimeOffset.UtcNow, orphanCount, orphanItems, unknownProgressCount, unknownItems, usersTotal, usersWithoutMobileCount, usersWithoutMobile,
             usersWithoutTasksCount, usersWithoutTasks, resolutionsTotal, resolutionsWithoutDueDateCount,
             resolutionsWithoutDueDate, resolutionsWithoutSpecificAssigneesCount, resolutionsWithoutSpecificAssignees
         });
