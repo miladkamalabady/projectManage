@@ -59,7 +59,7 @@ function resolutionReportCoverage(item: Resolution, groups: Group[], users: Dire
 }
 type TaskStatistic = { id: string; label: string; detail: string; completed: number; remaining: number };
 type Dashboard = { summary?: { total: number; completed: number; pending: number; delayed: number }; taskStatistics?: { units: TaskStatistic[]; directors: TaskStatistic[] }; currentUser: { nationalId: string; displayName: string; role: string; title?: string; organizationUnit?: string }; groups: Group[]; resolutions: Resolution[] };
-type AuthUser = { ssoTitle?: string; ministerLiaisonProvince?: string; nationalId: string; displayName: string; role: string; title?: string; organizationUnit?: string; province?: string | null; mobile?: string };
+type AuthUser = { mobiles?: string[]; ssoTitle?: string; ministerLiaisonProvince?: string; nationalId: string; displayName: string; role: string; title?: string; organizationUnit?: string; province?: string | null; mobile?: string };
 
 let pendingSsoLogin: { code: string; task: Promise<AuthUser> } | null = null;
 const sessionExpiredMessage = "نشست شما منقضی شده است. لطفاً از درگاه سازمانی دوباره وارد شوید.";
@@ -1426,9 +1426,11 @@ export default function App() {
 
   async function editMyMobile() {
     if (!authUser) return;
-    const mobile = window.prompt("شماره موبایل خود را وارد کنید:", authUser.mobile ?? "");
-    if (mobile === null) return;
-    if (await request(`/api/users/${encodeURIComponent(authUser.nationalId)}/mobile`, "PATCH", { mobile })) {
+    const value = window.prompt("حداکثر ۳ شماره موبایل برای دریافت پیام بله وارد کنید؛ شماره‌ها را با ویرگول از هم جدا کنید:", (authUser.mobiles ?? (authUser.mobile ? [authUser.mobile] : [])).join("، "));
+    if (value === null) return;
+    const mobiles = value.split(/[,،\n]/).map(number=>number.trim()).filter(Boolean);
+    if (mobiles.length > 3) { setMessage("حداکثر ۳ شماره موبایل وارد کنید."); return; }
+    if (await request(`/api/users/${encodeURIComponent(authUser.nationalId)}/mobile`, "PATCH", { mobiles })) {
       const response = await fetch("/api/auth/me", { credentials: "include", cache: "no-store" });
       if (response.ok) setAuthUser(await response.json() as AuthUser);
     }
