@@ -1284,3 +1284,86 @@
 .followup-report-row small { color: #64748b; }
 .followup-report-row .inbox-tag.pending { background: #fff4db; color: #8a5a07; }
 @media(max-width: 700px) { .followup-report-row { flex-wrap: wrap; } .followup-report-row > span:first-child { flex-basis: 100%; } }
+
+/* Consistent visual cues for navigation, task urgency and interaction. */
+.shell { --section-accent:#147d73; --section-soft:#eaf6f3; --focus-ring:#327da2; }
+.shell.topic-minister { --section-accent:#a95416; --section-soft:#fff2e4; }
+.shell.topic-council { --section-accent:#245f98; --section-soft:#eaf3fc; }
+.shell.topic-provincial { --section-accent:#247950; --section-soft:#e7f7ee; }
+.current-topic { display:inline-flex; align-items:center; gap:6px; margin-top:7px; padding:4px 10px; border:1px solid currentColor; border-radius:999px; background:var(--section-soft); color:var(--section-accent); font-size:11px; font-weight:700; line-height:1.5; }
+.current-topic::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
+.shell:is(.topic-minister,.topic-council,.topic-provincial) .main > .top { padding:8px 14px; border-radius:10px; background:linear-gradient(to left,var(--section-soft),transparent 82%); }
+.topic-count { position:relative; isolation:isolate; transition:transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
+.topic-count[aria-current="page"] { box-shadow:0 0 0 2px currentColor; }
+.nav,.primary,.secondary,.report-submit-button,.account-menu-trigger,.reports-main-tabs button,.user-resolution-result.inbox-result,.followup-report-row,.resolution-inbox-summary,.performance-resolution-item > summary { transition:background-color .18s ease,border-color .18s ease,color .18s ease,box-shadow .18s ease,transform .18s ease; }
+.nav svg { flex:none; transition:transform .18s ease; }
+.nav.active { position:relative; }
+.nav.active::before { content:""; position:absolute; inset-block:9px; inset-inline-start:0; width:3px; border-radius:4px; background:currentColor; }
+.search:focus-within { border-color:var(--section-accent); box-shadow:0 0 0 3px rgba(50,125,162,.15); }
+button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible { outline:3px solid var(--focus-ring); outline-offset:2px; }
+button:disabled { cursor:not-allowed; }
+button:not(:disabled):active { transform:scale(.985); }
+.followup-report-row.report-state-needs-work { border-inline-start:4px solid #c2584d; background:#fffaf8; }
+.followup-report-row.report-state-missing { border-inline-start:4px solid #b47b23; background:#fffdf7; }
+.followup-report-row.report-state-pending { border-inline-start:4px solid #5276a4; background:#f8fbff; }
+.followup-report-row > span:first-child small { color:#8d3c35; line-height:1.7; }
+.notice { border-inline-start:4px solid #b77c28; }
+.api-toast { box-shadow:0 12px 32px rgba(21,40,52,.16); }
+.deadline-radar-count,.deadline-news-label { font-weight:800; }
+@media (hover:hover) {
+  .nav:hover:not(.active) { background:var(--section-soft); color:var(--section-accent); }
+  .nav:hover svg { transform:translateX(-2px); }
+  .topic-count:hover { transform:translateY(-3px); box-shadow:0 8px 20px rgba(31,60,76,.12); }
+  .topic-count[aria-current="page"]:hover { box-shadow:0 0 0 2px currentColor,0 8px 20px rgba(31,60,76,.12); }
+  .primary:not(:disabled):hover,.report-submit-button:not(:disabled):hover { box-shadow:0 6px 16px rgba(20,99,90,.18); transform:translateY(-1px); }
+  .secondary:not(:disabled):hover { filter:brightness(.97); }
+  .user-resolution-result.inbox-result:hover,.followup-report-row:hover,.resolution-inbox-summary:hover,.performance-resolution-item > summary:hover { box-shadow:inset -3px 0 0 var(--section-accent); }
+  .table-wrap tbody tr:hover > td { background:rgba(60,125,145,.045); }
+}
+@keyframes surface-enter { from { opacity:0; transform:translateY(5px); } to { opacity:1; transform:translateY(0); } }
+@media (prefers-reduced-motion:no-preference) { .main > .top,.main > .topic-counts,.main > .followup-reports { animation:surface-enter .24s ease-out both; } }
+:root[data-theme="dark"] .shell { --section-accent:#90d3c1; --section-soft:#203d39; --focus-ring:#90c9f0; }
+:root[data-theme="dark"] .shell.topic-minister { --section-accent:#f0bb84; --section-soft:#483328; }
+:root[data-theme="dark"] .shell.topic-council { --section-accent:#a4caf0; --section-soft:#253e54; }
+:root[data-theme="dark"] .shell.topic-provincial { --section-accent:#9ddfba; --section-soft:#244236; }
+:root[data-theme="dark"] .topic-count-minister { background:#433126; color:#f2c69a; border-color:#795843; }
+:root[data-theme="dark"] .topic-count-council { background:#233c50; color:#badbf7; border-color:#456782; }
+:root[data-theme="dark"] .topic-count-provincial { background:#203d31; color:#b3e4c4; border-color:#446c56; }
+:root[data-theme="dark"] .user-resolution-result.inbox-result,
+:root[data-theme="dark"] .followup-report-row,
+:root[data-theme="dark"] .performance-resolution-item { background:#1b2831; color:#e5edf1; border-color:#40515c; }
+:root[data-theme="dark"] .resolution-inbox-title { color:#edf5f8; }
+:root[data-theme="dark"] .resolution-inbox-ident,:root[data-theme="dark"] .resolution-inbox-date,:root[data-theme="dark"] .followup-report-row small { color:#b7c8ce; }
+:root[data-theme="dark"] .resolution-card-details[open] > .resolution-inbox-summary,
+:root[data-theme="dark"] .performance-resolution-item[open] > summary { background:#263c49; border-color:#40515c; }
+:root[data-theme="dark"] .inbox-tag { background:#30404a; color:#d5e0e5; }
+:root[data-theme="dark"] .inbox-category { background:#284b66; color:#d3eaff; }
+:root[data-theme="dark"] .inbox-periodic { background:#493961; color:#eedcff; }
+:root[data-theme="dark"] .inbox-late,:root[data-theme="dark"] .inbox-status.delayed,:root[data-theme="dark"] .inbox-report.rejected,:root[data-theme="dark"] .inbox-secret { background:#5a3434; color:#ffd2ce; }
+:root[data-theme="dark"] .inbox-status.completed { background:#28503b; color:#c6efd5; }
+:root[data-theme="dark"] .inbox-status.in_progress,:root[data-theme="dark"] .inbox-report.pending,:root[data-theme="dark"] .followup-report-row .inbox-tag.pending { background:#594922; color:#ffe3a3; }
+:root[data-theme="dark"] .followup-report-row.report-state-needs-work { border-inline-start-color:#e3887c; background:#392b2c; }
+:root[data-theme="dark"] .followup-report-row.report-state-missing { border-inline-start-color:#e2b65f; background:#373325; }
+:root[data-theme="dark"] .followup-report-row.report-state-pending { border-inline-start-color:#8fb6e3; background:#243744; }
+:root[data-theme="dark"] .followup-report-row > span:first-child small { color:#f2b5ab; }
+:root[data-theme="dark"] .notice { background:#423623; color:#ffe1a4; border-color:#8b6a36; }
+:root[data-theme="dark"] .user-resolution-result.inbox-result:focus-visible,
+:root[data-theme="dark"] .followup-report-row:focus-visible,
+:root[data-theme="dark"] .resolution-card-details > .resolution-inbox-summary:focus-visible,
+:root[data-theme="dark"] .performance-resolution-item > summary:focus-visible { background:#2b414d; color:#edf5f8; outline:3px solid var(--focus-ring); outline-offset:-3px; }
+@media (hover:hover) {
+  :root[data-theme="dark"] .user-resolution-result.inbox-result:hover,
+  :root[data-theme="dark"] .followup-report-row:hover,
+  :root[data-theme="dark"] .resolution-inbox-summary:hover,
+  :root[data-theme="dark"] .performance-resolution-item > summary:hover { background:#2b414d; }
+  :root[data-theme="dark"] .table-wrap tbody tr:hover > td { background:rgba(168,214,222,.07); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .nav,.nav svg,.primary,.secondary,.report-submit-button,.account-menu-trigger,.reports-main-tabs button,.user-resolution-result.inbox-result,.followup-report-row,.resolution-inbox-summary,.performance-resolution-item > summary,.topic-count { transition:none; animation:none; }
+  button:not(:disabled):active { transform:none; }
+  .deadline-news-track,.account-notification-track { animation:none; }
+}
+@media print {
+  .current-topic { display:none !important; }
+  .shell:is(.topic-minister,.topic-council,.topic-provincial) .main > .top { background:none; }
+}
