@@ -259,6 +259,7 @@ static class PerformanceReport
         app.MapGet("/api/reports/performance/export",Export);
         app.MapGet("/api/reports/performance/resolution-reviews", ResolutionReviews);
         app.MapGet("/api/reports/performance/pending-resolution-reviews", PendingResolutionReviews);
+        app.MapGet("/api/reports/performance/needs-work-resolution-reviews", NeedsWorkResolutionReviews);
         app.MapPut("/api/reports/performance/review",Review);
         app.MapPost("/api/reports/performance/send",PerformanceDelivery.Send);
         app.MapGet("/api/reports/performance/evidence",Evidence);
@@ -448,6 +449,33 @@ static class PerformanceReport
         context.Response.Headers.CacheControl = "no-store";
         return Results.Ok(candidates.Where(row => !assessed.Contains(row.Key))
             .GroupBy(row => row.ResolutionId).ToDictionary(group => group.Key, group => group.Count()));
+    }
+
+    public static async Task<IResult> NeedsWorkResolutionReviews(HttpContext context,AppDb db)
+    {
+        if(!AdminAccess.IsAdmin(context.User))return Results.Forbid();
+        var ct=context.RequestAborted;
+        var eligible=AdminAccess.Filter(db.Resolutions.AsNoTracking(),context.User,db)
+            .Where(item=>!item.IsArchived&&!item.IsForInformation&&!item.IsCommitteeDraft&&item.Status!="cancelled")
+            .Select(item=>item.Id);
+        var reports=db.ResolutionReports.AsNoTracking().Where(report=>eligible.Contains(report.ResolutionId)&&report.Text.Trim()!="");
+        var latest=await reports.Where(report=>!reports.Any(newer=>newer.ResolutionId==report.ResolutionId&&newer.NationalId==report.NationalId&&
+            (newer.SubmittedAt>report.SubmittedAt||(newer.SubmittedAt==report.SubmittedAt&&newer.Id>report.Id))))
+            .Select(report=>new{report.ResolutionId,report.Id,report.ApprovalStatus}).ToListAsync(ct);
+        var legacy=await db.Progress.AsNoTracking().Where(row=>eligible.Contains(row.ResolutionId)&&row.ReportText.Trim()!=""&&
+            !reports.Any(report=>report.ResolutionId==row.ResolutionId&&report.NationalId==row.NationalId))
+            .Select(row=>new{row.ResolutionId,row.NationalId,row.UpdatedAt,row.ApprovalStatus}).ToListAsync(ct);
+        var candidates=latest.Select(row=>(row.ResolutionId,Key:Prefix+"report:"+row.Id,row.ApprovalStatus))
+            .Concat(legacy.Select(row=>(row.ResolutionId,Key:Prefix+"legacy:"+row.ResolutionId+":"+row.NationalId+":"+row.UpdatedAt.UtcTicks,row.ApprovalStatus))).ToList();
+        var needsWork=new HashSet<string>();
+        foreach(var keys in candidates.Select(row=>row.Key).Chunk(1000))
+        {
+            var settings=await db.Settings.AsNoTracking().Where(row=>keys.Contains(row.Key)).ToListAsync(ct);
+            foreach(var setting in settings)if(ReadManualQuality(setting.Value)?.Grade=="needs-work")needsWork.Add(setting.Key);
+        }
+        context.Response.Headers.CacheControl="no-store";
+        return Results.Ok(candidates.Where(row=>row.ApprovalStatus=="rejected"||needsWork.Contains(row.Key))
+            .GroupBy(row=>row.ResolutionId).ToDictionary(group=>group.Key,group=>group.Count()));
     }
 
     // Only an evaluator's saved decision counts as a manual evaluation.
