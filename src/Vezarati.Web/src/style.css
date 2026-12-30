@@ -1474,3 +1474,9 @@ button:not(:disabled):active { transform:scale(.985); }
   .topic-count { background:#fff !important; color:#111 !important; box-shadow:none !important; }
   .followup-filter-cards { display:none !important; }
 }
+
+.resolution-report-person-status { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.report-needs-work-tag { display:inline-flex; align-items:center; border:1px solid #edb2a9; border-radius:999px; padding:5px 10px; background:#fff0ed; color:#962e27; font-size:11px; font-weight:800; line-height:1.6; }
+.resolution-review-feedback { background:#fff6f2; color:#7d3029; border-inline-start:3px solid #c55245; border-radius:7px; padding:9px 12px; overflow-wrap:anywhere; line-height:1.9; }
+:root[data-theme="dark"] .report-needs-work-tag { background:#593232; border-color:#bd7770; color:#ffd7d2; }
+:root[data-theme="dark"] .resolution-review-feedback { background:#452d2e; border-color:#ec9387; color:#ffded9; }
