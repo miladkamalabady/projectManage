@@ -715,12 +715,14 @@ export default function App() {
   }
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
+    setQuickFollowupId(null); setFollowupSearch(""); setFollowupExactId(""); setFollowupTopic("all"); setFollowupReportFilter("action");
     setAuthUser(null); setViewerId(""); setDashboard(null); setDashboardLoaded(false); setResolutions([]); setGroups([]); setReports(null); setReportsLoaded(false); setSubmissionsLoaded(false); summaryFetchStarted.current = false; submissionsFetchStarted.current = false; setReportsError(""); setReportSubmissions([]); setUsers([]); setNotifications([]);
   }
   useEffect(() => {
     const handleExpiredSession = () => {
       setError(sessionExpiredMessage);
       setMessage("");
+      setQuickFollowupId(null);setFollowupSearch("");setFollowupExactId("");setFollowupTopic("all");setFollowupReportFilter("action");
       setAuthUser(null);
       setViewerId("");
       setDashboard(null);
