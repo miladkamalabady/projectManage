@@ -1504,11 +1504,11 @@ button:not(:disabled):active { transform:scale(.985); }
 .user-followup-item.followup-missing { border-inline-start-color:#c58a2d; }
 .user-followup-item.followup-pending { border-inline-start-color:#5886b3; }
 .user-followup-item-main { display:grid; gap:6px; flex:1; min-width:0; }
-.user-followup-item-main strong { font-size:13px; line-height:1.9; overflow-wrap:anywhere; }
+.user-followup-item-main strong { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-size:13px; line-height:1.9; overflow-wrap:anywhere; }
 .user-followup-item-main > small { color:#6d7f84; font-size:11px; line-height:1.7; }
 .user-followup-item-meta { display:flex; align-items:center; gap:7px 12px; flex-wrap:wrap; color:#526e6a; font-size:11px; }
 .user-followup-item-meta > span { padding:3px 7px; border-radius:6px; background:#edf4f2; }
-.user-followup-item-main .user-followup-feedback { color:#8f332c; white-space:pre-wrap; }
+.user-followup-item-main .user-followup-feedback { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; color:#8f332c; white-space:pre-wrap; }
 .user-followup-item-side { flex:none; display:grid; justify-items:end; gap:9px; }
 .user-followup-badge { border-radius:7px; background:#eef5f2; color:#286a51; padding:5px 8px; font-size:11px; font-weight:800; white-space:nowrap; }
 .user-followup-badge.badge-needs-work { background:#ffebe8; color:#a2322a; }
